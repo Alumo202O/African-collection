@@ -9,7 +9,7 @@ const sendOTPEmail = require('../utils/sendEmail');
    Helpers
    ───────────────────────────────────────────────────────── */
 
-const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
+const generateOTP = () => crypto.randomInt(100000, 1000000).toString();
 
 /** Timing-safe string compare — defeats OTP timing side-channels. */
 const safeCompare = (a, b) => {
@@ -95,17 +95,22 @@ exports.registerUser = async (req, res) => {
 
     const newUser = await User.create(doc);
 
-    // Fire-and-forget — a failed email must NOT block registration.
-    sendOTPEmail(normalizedEmail, otp).catch((err) =>
-      console.error('[registerUser] OTP email failed:', err?.message || err)
-    );
+    try {
+      await sendOTPEmail(normalizedEmail, otp);
+    } catch {
+      newUser.otp = null;
+      newUser.otpExpiry = null;
+      await newUser.save();
+      return res.status(503).json({
+        message: 'Your account was created, but we could not send the verification email. Please sign in to request a new code.',
+      });
+    }
 
     return res.status(201).json({
       message: 'Registration successful. Please verify your OTP.',
       requiresOTP: true,
       email: newUser.email,
       role: newUser.role,
-      ...(process.env.NODE_ENV !== 'production' ? { devOtp: otp } : {}),
     });
   } catch (error) {
     console.error('Error in register route:', error);
@@ -149,16 +154,21 @@ exports.loginUser = async (req, res) => {
     user.otpExpiry = Date.now() + 10 * 60 * 1000;
     await user.save();
 
-    // Fire-and-forget — a failed email must NOT 500 the login.
-    sendOTPEmail(user.email, otp).catch((err) =>
-      console.error('[loginUser] OTP email failed:', err?.message || err)
-    );
+    try {
+      await sendOTPEmail(user.email, otp);
+    } catch {
+      user.otp = null;
+      user.otpExpiry = null;
+      await user.save();
+      return res.status(503).json({
+        message: 'We could not send your verification email. Please try again later.',
+      });
+    }
 
     return res.status(200).json({
       message: 'Credentials valid. OTP sent to email.',
       requiresOTP: true,
       email: user.email,
-      ...(process.env.NODE_ENV !== 'production' ? { devOtp: otp } : {}),
     });
   } catch (error) {
     console.error('Error in login route:', error);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import AdminFinance from "./AdminFinance";
 import "./Dashboard.css";
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || "http://localhost:5000";
@@ -139,17 +140,29 @@ const NAV_ITEMS = [
   { label: "Customers", href: "/admin/customers", icon: icons.customers },
   { label: "Vendors", href: "/admin/dashboard#vendors", icon: icons.users },
   { label: "Payments", href: "/admin/dashboard#payments", icon: icons.payments },
+  { label: "Finance", href: "/admin/dashboard#finance", icon: icons.wallet },
   { label: "Reports & Analytics", href: "/admin/dashboard#analytics", icon: icons.trendUp },
 ];
 
 const statusVariant = (status) => {
   if (status === "successful") return "success";
   if (status === "pending") return "warning";
+  if (status === "review") return "warning";
   if (status === "failed") return "neutral";
   return "info";
 };
 
-const formatCurrency = (amount) => `KES ${Number(amount || 0).toLocaleString("en-KE")}`;
+const formatCurrency = (amount) => `KSh ${Number(amount || 0).toLocaleString("en-KE")}`;
+const formatPaymentDateTime = (value) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("en-KE", {
+    timeZone: "Africa/Nairobi",
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+};
 const categoryColors = {
   clothing: "#763be4",
   shoes: "#ffab18",
@@ -241,6 +254,32 @@ function Dashboard() {
   }, [fetchSummary]);
 
   useEffect(() => {
+    const refreshVisibleDashboard = () => {
+      if (document.visibilityState === "visible") fetchSummary();
+    };
+    const timer = window.setInterval(refreshVisibleDashboard, 15000);
+    window.addEventListener("focus", refreshVisibleDashboard);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshVisibleDashboard);
+    };
+  }, [fetchSummary]);
+
+  useEffect(() => {
+    if (!sidebarOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setSidebarOpen(false);
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [sidebarOpen]);
+
+  useEffect(() => {
     if (!location.hash) return;
     const target = document.getElementById(location.hash.slice(1));
     target?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -316,7 +355,7 @@ function Dashboard() {
     );
   }, [search, summary.recentOrders]);
   const stats = [
-    { label: "Total Revenue", value: formatCurrency(metrics.totalSales), hint: "Successful M-Pesa payments", icon: icons.wallet, accent: "amber" },
+    { label: "Gross M-Pesa collections", value: formatCurrency(metrics.totalSales), hint: "Confirmed receipts; not net profit", icon: icons.wallet, accent: "amber" },
     { label: "Total Orders", value: loading ? "—" : Number(metrics.totalOrders || 0).toLocaleString(), hint: "Successful checkouts", icon: icons.cart, accent: "emerald" },
     { label: "Active Products", value: loading ? "—" : Number(metrics.activeProducts || 0).toLocaleString(), hint: "In-stock listings", icon: icons.box, accent: "indigo" },
     { label: "Registered Customers", value: loading ? "—" : Number(metrics.customers || 0).toLocaleString(), hint: "Customer accounts", icon: icons.users, accent: "rose" },
@@ -404,15 +443,16 @@ function Dashboard() {
     <div className="admin-dashboard">
       {/* Mobile overlay */}
       {sidebarOpen && (
-        <div
+        <button
+          type="button"
           className="sidebar-overlay"
           onClick={() => setSidebarOpen(false)}
-          aria-hidden="true"
+          aria-label="Close navigation menu"
         />
       )}
 
       {/* ── Sidebar ── */}
-      <aside className={`sidebar ${sidebarOpen ? "is-open" : ""}`}>
+      <aside className={`sidebar ${sidebarOpen ? "is-open" : ""}`} id="admin-sidebar">
         <div className="brand">
           <div className="brand-mark">AC</div>
           <div className="brand-text">
@@ -462,6 +502,8 @@ function Dashboard() {
             className="icon-btn mobile-menu"
             onClick={() => setSidebarOpen(true)}
             aria-label="Open menu"
+            aria-expanded={sidebarOpen}
+            aria-controls="admin-sidebar"
           >
             <Icon path={icons.menu} size={20} />
           </button>
@@ -612,6 +654,8 @@ function Dashboard() {
           ))}
         </section>
 
+        <AdminFinance onUpdated={fetchSummary} />
+
         <section className="analytics-grid" id="analytics">
           <article className="admin-panel revenue-panel">
             <div className="section-head">
@@ -734,7 +778,7 @@ function Dashboard() {
                     <tr key={order.id}>
                       <td className="mono">#{String(order.id).slice(-8)}</td>
                       <td><span className="customer"><span className="customer-avatar">{order.customer?.charAt(0) || "C"}</span>{order.customer || "Customer"}</span></td>
-                      <td>{order.createdAt ? new Date(order.createdAt).toLocaleDateString("en-KE") : "—"}</td>
+                      <td>{formatPaymentDateTime(order.transactionDate || order.createdAt)}</td>
                       <td className="amount">{formatCurrency(order.amount)}</td>
                       <td><span className={`badge badge-${statusVariant(order.status)}`}>{order.status}</span></td>
                       <td><button type="button" className="view-row-button" onClick={() => setSelectedPayment(order)}>View</button></td>
@@ -852,7 +896,7 @@ function Dashboard() {
             <h2 id="payment-detail-title">Payment details</h2>
             <p>Reference: <strong>{selectedPayment.id}</strong></p>
             <p>Customer: <strong>{selectedPayment.customer}</strong></p>
-            <p>Date: <strong>{selectedPayment.createdAt ? new Date(selectedPayment.createdAt).toLocaleString("en-KE") : "—"}</strong></p>
+            <p>Payment time: <strong>{formatPaymentDateTime(selectedPayment.transactionDate || selectedPayment.createdAt)}</strong></p>
             <p>Status: <span className={`badge badge-${statusVariant(selectedPayment.status)}`}>{selectedPayment.status}</span></p>
             <ul>
               {(selectedPayment.items || []).map((item, index) => (

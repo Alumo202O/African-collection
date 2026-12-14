@@ -2,12 +2,7 @@ const mongoose = require('mongoose');
 const Product = require('../models/Product');
 const Transaction = require('../models/Transaction');
 const { getApiBaseUrl } = require('../middleware/mpesaAuth');
-
-const normalizePhone = (value) => {
-  const phone = String(value || '').replace(/[^\d+]/g, '').replace(/^\+/, '');
-  const normalized = phone.startsWith('0') ? `254${phone.slice(1)}` : phone;
-  return /^254[17]\d{8}$/.test(normalized) ? normalized : null;
-};
+const { assessStkCallback, normalizePhone, parseMpesaDate } = require('../utils/mpesaPayment');
 
 exports.stkPush = async (req, res) => {
   const { phone, items, addressId } = req.body || {};
@@ -158,56 +153,58 @@ exports.stkCallback = async (req, res) => {
     return res.status(400).send('Invalid callback');
   }
 
-  res.sendStatus(200);
   try {
     const transaction = await Transaction.findOne({ checkoutRequestID: callback.CheckoutRequestID });
     if (!transaction) {
       console.warn('Received M-Pesa callback for an unknown checkout request.');
-      return;
+      return res.status(503).send('Payment record not available yet.');
     }
 
-    const metadata = callback.CallbackMetadata?.Item || [];
-    const findMetadata = (name) => metadata.find((item) => item.Name === name)?.Value;
-    const receipt = findMetadata('MpesaReceiptNumber');
-    const callbackAmount = Number(findMetadata('Amount'));
-    const callbackPhone = normalizePhone(findMetadata('PhoneNumber'));
-    const successful = callback.ResultCode === 0
-      && Boolean(receipt)
-      && callbackAmount === transaction.amount
-      && callbackPhone === transaction.phoneNumber;
-
-    transaction.resultCode = callback.ResultCode;
-    transaction.resultDesc = successful
-      ? callback.ResultDesc || 'Payment confirmed.'
-      : callback.ResultCode === 0
-        ? 'M-Pesa callback did not match the expected payment details.'
-        : callback.ResultDesc || 'M-Pesa payment failed.';
-    transaction.status = successful ? 'successful' : 'failed';
-    if (successful) {
-      transaction.mpesaReceiptNumber = receipt;
-      transaction.phoneNumber = callbackPhone;
-      if (findMetadata('TransactionDate')) {
-        transaction.transactionDate = parseMpesaDate(findMetadata('TransactionDate'));
+    const result = assessStkCallback(callback, transaction);
+    if (result.status === 'successful') {
+      const receiptAlreadyUsed = await Transaction.exists({
+        mpesaReceiptNumber: result.receipt,
+        _id: { $ne: transaction._id },
+      });
+      if (receiptAlreadyUsed) {
+        result.status = 'review';
+        result.resultDesc = 'M-Pesa receipt is already attached to another payment; manual review is required.';
+        delete result.receipt;
+        delete result.phoneNumber;
+        delete result.transactionDate;
       }
     }
-    await transaction.save();
+
+    const update = {
+      resultCode: result.resultCode,
+      resultDesc: result.resultDesc,
+      status: result.status,
+    };
+    if (result.status === 'successful') {
+      update.mpesaReceiptNumber = result.receipt;
+      update.phoneNumber = result.phoneNumber;
+      if (result.transactionDate) update.transactionDate = result.transactionDate;
+    }
+
+    const persisted = await Transaction.findOneAndUpdate(
+      { checkoutRequestID: callback.CheckoutRequestID, status: { $ne: 'successful' } },
+      { $set: update },
+      { new: true, runValidators: true },
+    );
+    if (!persisted) return res.sendStatus(200);
+    return res.sendStatus(200);
   } catch (error) {
     console.error('Could not save M-Pesa callback:', error.message);
+    return res.status(500).send('Could not persist payment callback.');
   }
 };
-
-function parseMpesaDate(value) {
-  const match = String(value).match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/);
-  if (!match) return new Date();
-  return new Date(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}+03:00`);
-}
 
 exports.getPaymentStatus = async (req, res) => {
   try {
     const transaction = await Transaction.findOne({
       checkoutRequestID: req.params.checkoutRequestID,
       userId: req.user._id,
-    }).select('checkoutRequestID amount resultDesc status mpesaReceiptNumber items deliveryAddress createdAt');
+    }).select('checkoutRequestID merchantRequestID amount resultDesc resultCode status mpesaReceiptNumber phoneNumber items deliveryAddress createdAt transactionDate reconciliationSource reconciliationReference reconciledAt');
     if (!transaction) {
       return res.status(404).json({ message: 'Payment request not found.' });
     }
@@ -237,7 +234,14 @@ exports.getPaymentHistory = async (req, res) => {
             successfulPayments: {
               $sum: {
                 $cond: [
-                  { $or: [{ $eq: ['$status', 'successful'] }, { $eq: ['$resultCode', 0] }] },
+                  {
+                    $and: [
+                      { $eq: ['$status', 'successful'] },
+                      { $eq: ['$resultCode', 0] },
+                      { $ne: [{ $ifNull: ['$mpesaReceiptNumber', ''] }, ''] },
+                      { $ne: [{ $ifNull: ['$transactionDate', null] }, null] },
+                    ],
+                  },
                   1,
                   0,
                 ],
@@ -252,10 +256,26 @@ exports.getPaymentHistory = async (req, res) => {
                 ],
               },
             },
+            reviewPayments: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$status', 'review'] },
+                  1,
+                  0,
+                ],
+              },
+            },
             totalSpent: {
               $sum: {
                 $cond: [
-                  { $or: [{ $eq: ['$status', 'successful'] }, { $eq: ['$resultCode', 0] }] },
+                  {
+                    $and: [
+                      { $eq: ['$status', 'successful'] },
+                      { $eq: ['$resultCode', 0] },
+                      { $ne: [{ $ifNull: ['$mpesaReceiptNumber', ''] }, ''] },
+                      { $ne: [{ $ifNull: ['$transactionDate', null] }, null] },
+                    ],
+                  },
                   { $ifNull: ['$amount', 0] },
                   0,
                 ],
@@ -268,7 +288,7 @@ exports.getPaymentHistory = async (req, res) => {
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const currentPage = Math.min(page, totalPages);
     const transactions = await Transaction.find(filter)
-      .select('checkoutRequestID amount resultDesc resultCode status mpesaReceiptNumber items deliveryAddress createdAt transactionDate')
+      .select('checkoutRequestID merchantRequestID amount resultDesc resultCode status mpesaReceiptNumber phoneNumber items deliveryAddress createdAt transactionDate reconciliationSource reconciliationReference')
       .sort({ createdAt: -1 })
       .skip((currentPage - 1) * limit)
       .limit(limit)
@@ -279,6 +299,7 @@ exports.getPaymentHistory = async (req, res) => {
       summary: {
         totalPayments: total,
         pendingPayments: Number(totals[0]?.pendingPayments || 0),
+        reviewPayments: Number(totals[0]?.reviewPayments || 0),
         successfulPayments: Number(totals[0]?.successfulPayments || 0),
         totalSpent: Number(totals[0]?.totalSpent || 0),
       },

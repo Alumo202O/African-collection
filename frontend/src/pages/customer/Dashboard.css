@@ -404,6 +404,14 @@
   backdrop-filter: blur(12px);
 }
 
+.customer-menu-toggle {
+  display: none;
+}
+
+.customer-sidebar-overlay {
+  display: none;
+}
+
 .topbar-search,
 .dashboard-search {
   display: flex;
@@ -1128,6 +1136,23 @@
   background: #fbe7e5;
 }
 
+.status-review {
+  color: #805500;
+  background: #fff0cf;
+}
+
+.payment-receipt-link {
+  flex: 0 0 auto;
+  padding: 7px 9px;
+  color: #49206f;
+  background: #f4effa;
+  border: 0;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .order-history-list li {
   padding: 12px 0;
 }
@@ -1664,31 +1689,67 @@
 }
 
 @media (max-width: 740px) {
-  .customer-dashboard { flex-direction: column; }
+  .customer-dashboard { flex-direction: row; }
   .customer-sidebar {
-    position: sticky;
-    z-index: 6;
+    position: fixed;
+    z-index: 31;
     top: 0;
-    flex: 0 0 auto;
-    width: 100%;
-    height: auto;
+    bottom: 0;
+    left: 0;
+    flex: 0 0 280px;
+    width: min(280px, 86vw);
+    height: 100vh;
+    height: 100dvh;
     min-height: 0;
-    padding: 7px 9px;
-    align-items: center;
-    flex-direction: row;
-    gap: 8px;
-    overflow-x: auto;
+    padding: 16px 12px;
+    align-items: stretch;
+    flex-direction: column;
+    gap: 0;
+    overflow-y: auto;
+    border-radius: 0 12px 12px 0;
+    box-shadow: 12px 0 32px rgba(24, 16, 36, .22);
+    transform: translateX(-105%);
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform .24s ease, visibility .24s ease;
   }
-  .customer-brand { flex: 0 0 auto; margin: 0 6px 0 0; }
-  .customer-brand > span:last-child { display: none; }
+  .customer-sidebar.is-open {
+    transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
+  }
+  .customer-sidebar-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: block;
+    background: rgba(15, 23, 42, .55);
+    border: 0;
+  }
+  .customer-menu-toggle {
+    display: grid;
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    place-items: center;
+    color: #301344;
+    background: #fff;
+    border: 1px solid #e6e1ef;
+    border-radius: 10px;
+    font-size: 22px;
+    cursor: pointer;
+  }
+  .customer-content { width: 100%; }
+  .customer-brand { flex: 0 0 auto; margin: 0 4px 20px; }
+  .customer-brand > span:last-child { display: block; }
   .sidebar-label,
-  .support-card { display: none; }
-  .customer-nav { display: flex; flex: 0 0 auto; gap: 3px; }
-  .customer-nav-button { width: auto; min-height: 38px; padding: 0 9px; gap: 6px; }
-  .customer-nav-button span { display: inline; white-space: nowrap; font-size: 10px; }
+  .support-card { display: block; }
+  .customer-nav { display: grid; flex: 0 0 auto; gap: 5px; }
+  .customer-nav-button { width: 100%; min-height: 44px; padding: 0 12px; gap: 11px; }
+  .customer-nav-button span { display: block; white-space: normal; font-size: 12px; }
   .customer-nav-button small { display: grid; }
-  .sidebar-logout { width: auto; min-height: 38px; flex: 0 0 auto; padding: 0 9px; }
-  .sidebar-logout span { display: inline; white-space: nowrap; font-size: 10px; }
+  .sidebar-logout { width: 100%; min-height: 44px; flex: 0 0 auto; padding: 0 12px; }
+  .sidebar-logout span { display: inline; white-space: normal; font-size: 12px; }
   .dashboard-columns { grid-template-columns: 1fr; }
   .customer-hero,
   .customer-stats,
@@ -1698,13 +1759,13 @@
 }
 
 @media (max-width: 540px) {
-  .customer-dashboard { min-height: 100vh; flex-direction: column; }
-  .customer-sidebar { gap: 5px; padding-right: 6px; padding-left: 6px; }
-  .customer-nav { gap: 2px; }
-  .customer-nav-button { min-height: 35px; padding: 0 7px; }
+  .customer-dashboard { min-height: 100vh; flex-direction: row; }
+  .customer-sidebar { gap: 0; padding-right: 12px; padding-left: 12px; }
+  .customer-nav { gap: 4px; }
+  .customer-nav-button { min-height: 44px; padding: 0 11px; }
   .customer-nav-button span,
-  .sidebar-logout span { font-size: 9px; }
-  .sidebar-logout { min-height: 35px; padding: 0 6px; }
+  .sidebar-logout span { font-size: 12px; }
+  .sidebar-logout { min-height: 44px; padding: 0 11px; }
   .brand-symbol { width: 34px; }
   .customer-topbar { min-height: 58px; padding: 0 10px; gap: 8px; }
   .topbar-search { width: auto; flex: 1; }

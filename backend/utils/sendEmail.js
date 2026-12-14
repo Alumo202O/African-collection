@@ -9,8 +9,8 @@ const getTransporter = () => {
   cachedTransporter = nodemailer.createTransport({
     service: 'gmail', // Gmail App Password flow — service preset handles host/port/TLS
     auth: {
-      user: process.env.EMAIL_USER,
-      pass: process.env.EMAIL_APP_PASSWORD,
+      user: process.env.EMAIL_USER.trim(),
+      pass: process.env.EMAIL_APP_PASSWORD.replace(/\s+/g, ''),
     },
     connectionTimeout: 8000,
     greetingTimeout: 8000,
@@ -34,21 +34,18 @@ const buildHtml = (otp) => `
 
 /**
  * Sends an OTP email.
- * NEVER throws — a failed send must not crash the auth flow.
- * In development the OTP is printed to the terminal as a fallback.
- * Returns { sent: boolean, error?: string }.
+ * Returns { sent: boolean }. Delivery failures are logged and thrown so the
+ * authentication flow cannot report success when the email was not accepted.
  */
 const sendOTPEmail = async (to, otp) => {
-  // Always log in non-production so devs can see the code even if SMTP fails
-  if (process.env.NODE_ENV !== 'production') {
-    console.log(`\n[OTP] ${to} → ${otp}\n`);
-  }
-
   if (process.env.NODE_ENV === 'test') return { sent: false };
 
-  if (!process.env.EMAIL_USER || !process.env.EMAIL_APP_PASSWORD) {
-    console.warn('[Email] EMAIL_USER / EMAIL_APP_PASSWORD not set — skipping send.');
-    return { sent: false, error: 'Email credentials not configured' };
+  const emailUser = String(process.env.EMAIL_USER || '').trim();
+  const appPassword = String(process.env.EMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
+  if (!emailUser || !appPassword) {
+    const error = new Error('EMAIL_USER and EMAIL_APP_PASSWORD must be configured.');
+    console.error('[Email] OTP delivery is not configured:', error.message);
+    throw error;
   }
 
   try {
@@ -63,7 +60,7 @@ const sendOTPEmail = async (to, otp) => {
     return { sent: true };
   } catch (error) {
     console.error('[Email] Failed to send OTP:', error.code || error.message);
-    return { sent: false, error: error.code || error.message };
+    throw error;
   }
 };
 

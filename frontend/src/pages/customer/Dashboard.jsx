@@ -5,6 +5,7 @@ import {
   IconUser, IconSettings, IconBell, IconPlus, IconX, IconCheck, IconClock,
 } from '../../icons/Icons';
 import { addToCart, readCart, readWishlist, writeCart, writeWishlist } from './customerStorage';
+import PaymentReceipt from '../../components/PaymentReceipt';
 import PaymentModal from './PaymentModal';
 import './Dashboard.css';
 import './PaymentModal.css';
@@ -32,8 +33,16 @@ function getProductId(product) {
 }
 
 function getPaymentStatus(payment) {
+  if (payment.status === 'successful' && (
+    !payment.mpesaReceiptNumber
+    || !payment.transactionDate
+    || Number(payment.resultCode) !== 0
+  )) {
+    return 'review';
+  }
   if (payment.status) return payment.status;
-  if (Number(payment.resultCode) === 0) return 'successful';
+  if (Number(payment.resultCode) === 0 && payment.mpesaReceiptNumber && payment.transactionDate) return 'successful';
+  if (Number(payment.resultCode) === 0) return 'review';
   return Number(payment.resultCode) === -1 ? 'pending' : 'failed';
 }
 
@@ -56,6 +65,7 @@ export default function CustomerDashboard() {
   const [paymentSummary, setPaymentSummary] = useState({
     totalPayments: 0,
     pendingPayments: 0,
+    reviewPayments: 0,
     successfulPayments: 0,
     totalSpent: 0,
   });
@@ -65,6 +75,8 @@ export default function CustomerDashboard() {
   const [paymentsLoading, setPaymentsLoading] = useState(true);
   const [paymentsError, setPaymentsError] = useState('');
   const [checkout, setCheckout] = useState(null);
+  const [selectedReceipt, setSelectedReceipt] = useState(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -96,6 +108,20 @@ export default function CustomerDashboard() {
     { role: 'assistant', content: 'Hi! I can help you find products, compare prices, or understand checkout.' },
   ]);
   const [chatLoading, setChatLoading] = useState(false);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setMobileNavOpen(false);
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileNavOpen]);
 
   const storedUser = useMemo(() => {
     try {
@@ -231,6 +257,7 @@ export default function CustomerDashboard() {
           setPaymentSummary({
             totalPayments: Number(data.summary?.totalPayments || 0),
             pendingPayments: Number(data.summary?.pendingPayments || 0),
+            reviewPayments: Number(data.summary?.reviewPayments || 0),
             successfulPayments: Number(data.summary?.successfulPayments || 0),
             totalSpent: Number(data.summary?.totalSpent || 0),
           });
@@ -272,7 +299,7 @@ export default function CustomerDashboard() {
   );
   const cartTotal = cart.reduce((total, item) => total + Number(item.price || 0) * item.quantity, 0);
   const cartItemCount = cart.reduce((total, item) => total + item.quantity, 0);
-  const pendingPayments = paymentSummary.pendingPayments;
+  const pendingPayments = paymentSummary.pendingPayments + paymentSummary.reviewPayments;
   const paymentMetricsUnavailable = paymentsLoading || Boolean(paymentsError);
 
   useEffect(() => {
@@ -388,6 +415,7 @@ export default function CustomerDashboard() {
 
   const selectSection = (section) => {
     setActiveSection(section);
+    setMobileNavOpen(false);
     if (section === 'dashboard' || section === 'orders') {
       setPaymentPage(1);
       setPaymentRefreshKey((current) => current + 1);
@@ -641,7 +669,7 @@ export default function CustomerDashboard() {
                 <li key={payment.checkoutRequestID}>
                   <div className="order-history-main">
                     <strong>{payment.items?.map((item) => `${item.name} × ${item.quantity}`).join(', ') || 'African Collection order'}</strong>
-                    <small>{new Date(payment.createdAt).toLocaleString('en-KE')}</small>
+                    <small>{new Date(payment.transactionDate || payment.createdAt).toLocaleString('en-KE')}</small>
                     {payment.mpesaReceiptNumber && <small>M-Pesa receipt: {payment.mpesaReceiptNumber}</small>}
                     {payment.deliveryAddress && (
                       <small>Delivery to: {payment.deliveryAddress.addressLine}, {payment.deliveryAddress.city}</small>
@@ -651,7 +679,15 @@ export default function CustomerDashboard() {
                     )}
                   </div>
                   <strong>{formatPrice(payment.amount)}</strong>
-                  <span className={`payment-status status-${getPaymentStatus(payment)}`}>{getPaymentStatus(payment)}</span>
+                  <span className={`payment-status status-${getPaymentStatus(payment)}`}>
+                    {getPaymentStatus(payment) === 'successful' && <IconCheck size={15} />}
+                    {getPaymentStatus(payment)}
+                  </span>
+                  {getPaymentStatus(payment) === 'successful' && payment.mpesaReceiptNumber && (
+                    <button type="button" className="payment-receipt-link" onClick={() => setSelectedReceipt(payment)}>
+                      View receipt
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -1056,7 +1092,15 @@ export default function CustomerDashboard() {
 
   return (
     <div className="customer-dashboard">
-      <aside className="customer-sidebar">
+      {mobileNavOpen && (
+        <button
+          className="customer-sidebar-overlay"
+          type="button"
+          aria-label="Close navigation menu"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+      <aside className={`customer-sidebar${mobileNavOpen ? ' is-open' : ''}`} id="customer-navigation">
         <button className="customer-brand" type="button" onClick={() => selectSection('dashboard')}>
           <span className="brand-symbol"><IconGlobe size={25} /></span>
           <span><strong>AFRICAN</strong><small>COLLECTION</small></span>
@@ -1089,6 +1133,16 @@ export default function CustomerDashboard() {
 
       <div className="customer-content">
         <header className="customer-topbar">
+          <button
+            className="customer-menu-toggle"
+            type="button"
+            onClick={() => setMobileNavOpen((open) => !open)}
+            aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileNavOpen}
+            aria-controls="customer-navigation"
+          >
+            <span aria-hidden="true">{mobileNavOpen ? '×' : '☰'}</span>
+          </button>
           <label className="topbar-search">
             <IconSearch size={18} />
             <input
@@ -1238,6 +1292,13 @@ export default function CustomerDashboard() {
           onPaid={handlePaymentComplete}
           initialPhone={savedPhone}
           addresses={addresses}
+        />
+      )}
+      {selectedReceipt && (
+        <PaymentReceipt
+          transaction={selectedReceipt}
+          customerName={displayName}
+          onClose={() => setSelectedReceipt(null)}
         />
       )}
     </div>

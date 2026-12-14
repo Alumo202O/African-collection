@@ -1,9 +1,24 @@
 
-import React, { useState } from "react";
+import { useEffect, useState } from "react";
 import "./Dashboard.css";
 
 const VendorDashboard = () => {
   const [activeMenu, setActiveMenu] = useState("Dashboard");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    if (!sidebarOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setSidebarOpen(false);
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [sidebarOpen]);
 
   const menuItems = [
     { name: "Dashboard", icon: "⌂" },
@@ -19,9 +34,17 @@ const VendorDashboard = () => {
 
   return (
     <div className="vendor-layout">
+      {sidebarOpen && (
+        <button
+          type="button"
+          className="vendor-sidebar-overlay"
+          onClick={() => setSidebarOpen(false)}
+          aria-label="Close navigation menu"
+        />
+      )}
 
       {/* SIDEBAR */}
-      <aside className="vendor-sidebar">
+      <aside className={`vendor-sidebar ${sidebarOpen ? "is-open" : ""}`} id="vendor-sidebar">
 
         <div className="vendor-brand">
           <div className="brand-icon">🌍</div>
@@ -38,7 +61,10 @@ const VendorDashboard = () => {
                   ? "vendor-nav-item active"
                   : "vendor-nav-item"
               }
-              onClick={() => setActiveMenu(item.name)}
+              onClick={() => {
+                setActiveMenu(item.name);
+                setSidebarOpen(false);
+              }}
             >
               <span className="vendor-nav-icon">{item.icon}</span>
               {item.name}
@@ -69,7 +95,19 @@ const VendorDashboard = () => {
 
         {/* TOPBAR */}
         <header className="vendor-topbar">
-          <div>
+          <button
+            type="button"
+            className="vendor-mobile-menu"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Open menu"
+            aria-expanded={sidebarOpen}
+            aria-controls="vendor-sidebar"
+          >
+            <span />
+            <span />
+            <span />
+          </button>
+          <div className="vendor-topbar-title">
             <h3>Vendor Portal</h3>
             <span>Manage your online business</span>
           </div>

@@ -46,14 +46,21 @@ export default function PaymentModal({ items, onClose, onPaid, initialPhone = ''
       if (!response.ok) throw new Error(data.message || 'Could not check payment status.');
 
       const transaction = data.transaction;
-      if (transaction.status === 'successful') {
+      const confirmed = transaction.status === 'successful'
+        && Number(transaction.resultCode) === 0
+        && Boolean(transaction.mpesaReceiptNumber)
+        && Boolean(transaction.transactionDate);
+      if (confirmed) {
         setPayment(transaction);
-        setMessage(`Payment received${transaction.mpesaReceiptNumber ? ` — receipt ${transaction.mpesaReceiptNumber}` : '.'}`);
+        setMessage(`Payment received — receipt ${transaction.mpesaReceiptNumber}`);
         setStatus('successful');
         if (!reportedPayment.current) {
           reportedPayment.current = true;
           onPaid(transaction);
         }
+      } else if (transaction.status === 'successful' || transaction.status === 'review') {
+        setMessage('Payment details need manual review. Please contact support before trying again.');
+        setStatus('review');
       } else if (transaction.status === 'failed') {
         setMessage(transaction.resultDesc || 'M-Pesa did not complete this payment.');
         setStatus('failed');
@@ -81,7 +88,7 @@ export default function PaymentModal({ items, onClose, onPaid, initialPhone = ''
         timer = setTimeout(poll, 5000);
       }
     };
-    timer = setTimeout(poll, 5000);
+    poll();
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -146,7 +153,14 @@ export default function PaymentModal({ items, onClose, onPaid, initialPhone = ''
           <IconX size={19} />
         </button>
         <span className="payment-mark">M-PESA</span>
-        <h2 id="payment-title">{status === 'successful' ? 'Payment complete' : 'Pay with M-Pesa'}</h2>
+        {status === 'successful' && (
+          <div className="payment-confirmation-check" role="img" aria-label="Payment confirmed">
+            ✓
+          </div>
+        )}
+        <h2 id="payment-title">
+          {status === 'successful' ? 'Payment complete' : status === 'review' ? 'Payment under review' : 'Pay with M-Pesa'}
+        </h2>
         <p className="payment-subtitle">Review your items and enter the phone number for the payment prompt.</p>
 
         <ul className="payment-item-list">
@@ -163,7 +177,7 @@ export default function PaymentModal({ items, onClose, onPaid, initialPhone = ''
         </ul>
         <div className="payment-total"><span>Total</span><strong>KSh {Number(serverTotal ?? total).toLocaleString('en-KE')}</strong></div>
 
-        {status !== 'successful' && (
+        {status !== 'successful' && status !== 'review' && (
           <form onSubmit={startPayment} className="payment-form">
               {addresses.length > 0 && (
                 <>
@@ -204,6 +218,9 @@ export default function PaymentModal({ items, onClose, onPaid, initialPhone = ''
         {message && <p className={`payment-message payment-${status}`} role={status === 'failed' ? 'alert' : 'status'}>{message}</p>}
         {status === 'pending' && (
           <button type="button" className="payment-check-button" onClick={updatePaymentStatus}>Check payment status</button>
+        )}
+        {status === 'review' && (
+          <p className="payment-review-note">Your payment has not been added to confirmed income while it is being checked.</p>
         )}
         {status === 'successful' && payment?.mpesaReceiptNumber && (
           <p className="payment-receipt">M-Pesa receipt: <strong>{payment.mpesaReceiptNumber}</strong></p>
