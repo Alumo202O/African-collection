@@ -1,69 +1,384 @@
-
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import {
-  IconGlobe, IconCart, IconHeart, IconPackage, IconStar, IconTrophy,
-  IconSearch, IconLogout, IconUser, IconCheck,
+  IconGlobe, IconCart, IconHeart, IconPackage, IconSearch, IconLogout,
+  IconUser, IconSettings, IconBell, IconPlus, IconX, IconCheck, IconClock,
 } from '../../icons/Icons';
+import { addToCart, readCart, readWishlist, writeCart, writeWishlist } from './customerStorage';
+import PaymentModal from './PaymentModal';
+import './Dashboard.css';
+import './PaymentModal.css';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
 const TOKEN_KEY = 'jwt_token';
 const USER_KEY = 'user_data';
-
 const DEFAULT_PRODUCT_IMAGE =
   'https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?auto=format&fit=crop&w=600&q=70';
+const EMPTY_ADDRESS = {
+  fullName: '',
+  phone: '',
+  addressLine: '',
+  city: '',
+  county: '',
+  isDefault: false,
+};
+
+function getProductName(product) {
+  return product.title || product.name || 'African Collection item';
+}
+
+function getProductId(product) {
+  return product._id || product.id;
+}
+
+function getPaymentStatus(payment) {
+  if (payment.status) return payment.status;
+  if (Number(payment.resultCode) === 0) return 'successful';
+  return Number(payment.resultCode) === -1 ? 'pending' : 'failed';
+}
+
+function getProductImage(product) {
+  const image = Array.isArray(product.images) ? product.images[0] : product.images;
+  return (image && typeof image === 'object' ? image.url : image) || product.image || DEFAULT_PRODUCT_IMAGE;
+}
+
+function formatPrice(value) {
+  return `KSh ${Number(value || 0).toLocaleString('en-KE')}`;
+}
 
 export default function CustomerDashboard() {
   const navigate = useNavigate();
   const { session } = useOutletContext() || {};
   const [products, setProducts] = useState([]);
+  const [cart, setCart] = useState(readCart);
+  const [wishlist, setWishlist] = useState(readWishlist);
+  const [payments, setPayments] = useState([]);
+  const [paymentSummary, setPaymentSummary] = useState({
+    totalPayments: 0,
+    pendingPayments: 0,
+    successfulPayments: 0,
+    totalSpent: 0,
+  });
+  const [paymentPagination, setPaymentPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 1 });
+  const [paymentPage, setPaymentPage] = useState(1);
+  const [paymentRefreshKey, setPaymentRefreshKey] = useState(0);
+  const [paymentsLoading, setPaymentsLoading] = useState(true);
+  const [paymentsError, setPaymentsError] = useState('');
+  const [checkout, setCheckout] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [category, setCategory] = useState('all');
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('all');
+  const [sortOption, setSortOption] = useState('newest');
+  const [activeSection, setActiveSection] = useState('dashboard');
+  const [notice, setNotice] = useState('');
+  const [addresses, setAddresses] = useState([]);
+  const [addressForm, setAddressForm] = useState(EMPTY_ADDRESS);
+  const [editingAddressId, setEditingAddressId] = useState('');
+  const [savedPhone, setSavedPhone] = useState('');
+  const [phoneDraft, setPhoneDraft] = useState('');
+  const [profileName, setProfileName] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(USER_KEY) || '{}').name || ''; } catch { return ''; }
+  });
+  const [profilePhone, setProfilePhone] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(USER_KEY) || '{}').phone || ''; } catch { return ''; }
+  });
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileLoadError, setProfileLoadError] = useState('');
+  const [accountNotice, setAccountNotice] = useState('');
+  const [accountError, setAccountError] = useState('');
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [chatMessages, setChatMessages] = useState([
+    { role: 'assistant', content: 'Hi! I can help you find products, compare prices, or understand checkout.' },
+  ]);
+  const [chatLoading, setChatLoading] = useState(false);
 
   const storedUser = useMemo(() => {
-    try { return JSON.parse(localStorage.getItem(USER_KEY) || '{}'); } catch { return {}; }
+    try {
+      return JSON.parse(localStorage.getItem(USER_KEY) || '{}');
+    } catch (storageError) {
+      console.error('Could not read the signed-in user:', storageError);
+      return {};
+    }
   }, []);
-  const user = session?.user || storedUser;
-  const displayName = user.name || user.email?.split('@')[0] || 'Shopper';
-  const initials = displayName.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase();
+  const user = session?.user || storedUser || {};
+  const displayName = profileName || user.name || user.email?.split('@')[0] || 'Shopper';
+  const initials = displayName.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase();
 
-  // Live product feed from the backend (populated by vendors)
   useEffect(() => {
     let cancelled = false;
-    const load = async () => {
+    const loadProfile = async () => {
+      const token = localStorage.getItem(TOKEN_KEY);
+      if (!token) {
+        setProfileLoading(false);
+        setProfileLoadError('Your session expired. Please sign in again.');
+        return;
+      }
+
+      try {
+        const response = await fetch(`${BACKEND_URL}/api/customer/profile`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await response.json();
+        if (response.status === 401) {
+          localStorage.removeItem(TOKEN_KEY);
+          localStorage.removeItem(USER_KEY);
+          navigate('/login', { replace: true });
+          return;
+        }
+        if (response.status === 403) {
+          navigate('/unauthorized', { replace: true });
+          return;
+        }
+        if (!response.ok) throw new Error(data.message || 'Could not load your profile.');
+
+        const profile = data.profile;
+        if (!cancelled) {
+          setAddresses(Array.isArray(profile.addresses) ? profile.addresses : []);
+          setSavedPhone(profile.mpesaPhone || '');
+          setPhoneDraft(profile.mpesaPhone || '');
+          setProfileName(profile.name || '');
+          setProfilePhone(profile.phone || '');
+          setProfileLoadError('');
+        }
+      } catch (loadError) {
+        if (!cancelled) setProfileLoadError(loadError.message || 'Could not load your profile.');
+      } finally {
+        if (!cancelled) setProfileLoading(false);
+      }
+    };
+
+    loadProfile();
+    return () => { cancelled = true; };
+  }, [navigate]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadProducts = async () => {
       setLoading(true);
       try {
-        const params = new URLSearchParams();
-        if (category !== 'all') params.set('category', category);
-        if (query) params.set('q', query);
-        const res = await fetch(`${BACKEND_URL}/api/products?${params.toString()}`);
-        const data = await res.json();
-        if (!res.ok) {
+        const response = await fetch(`${BACKEND_URL}/api/products?limit=120`);
+        const data = await response.json();
+        if (!response.ok) {
           throw new Error(data.message || 'Could not load products.');
         }
         if (!cancelled) {
-          setProducts(data.products || []);
+          setProducts(Array.isArray(data.products) ? data.products : []);
           setError('');
         }
-      } catch {
-        if (!cancelled) setError('Could not load products.');
+      } catch (loadError) {
+        if (!cancelled) setError(loadError.message || 'Could not load products.');
       } finally {
         if (!cancelled) setLoading(false);
       }
     };
-    const t = setTimeout(load, 250); // debounce search
-    return () => { cancelled = true; clearTimeout(t); };
-  }, [category, query]);
+
+    loadProducts();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    const syncStoredData = (event) => {
+      if (event.key === 'cart') setCart(readCart());
+      if (event.key === 'wishlist') setWishlist(readWishlist());
+    };
+    window.addEventListener('storage', syncStoredData);
+    return () => window.removeEventListener('storage', syncStoredData);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    const loadPayments = async () => {
+      const token = localStorage.getItem(TOKEN_KEY);
+      if (!token) {
+        if (!cancelled) {
+          setPaymentsError('Your session expired. Please sign in again.');
+          setPaymentsLoading(false);
+        }
+        return;
+      }
+
+      setPaymentsLoading(true);
+      setPaymentsError('');
+      try {
+        const response = await fetch(
+          `${BACKEND_URL}/api/mpesa/history?page=${paymentPage}&limit=10`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: controller.signal,
+          },
+        );
+        const data = await response.json();
+        if (response.status === 401) {
+          localStorage.removeItem(TOKEN_KEY);
+          localStorage.removeItem(USER_KEY);
+          navigate('/login', { replace: true });
+          return;
+        }
+        if (response.status === 403) {
+          navigate('/unauthorized', { replace: true });
+          return;
+        }
+        if (!response.ok) throw new Error(data.message || 'Could not load payment history.');
+        if (!cancelled) {
+          const pagination = data.pagination || { page: 1, limit: 10, total: 0, totalPages: 1 };
+          setPayments(Array.isArray(data.transactions) ? data.transactions : []);
+          setPaymentSummary({
+            totalPayments: Number(data.summary?.totalPayments || 0),
+            pendingPayments: Number(data.summary?.pendingPayments || 0),
+            successfulPayments: Number(data.summary?.successfulPayments || 0),
+            totalSpent: Number(data.summary?.totalSpent || 0),
+          });
+          setPaymentPagination(pagination);
+          if (pagination.page !== paymentPage) setPaymentPage(pagination.page);
+        }
+      } catch (historyError) {
+        if (!cancelled && historyError.name !== 'AbortError') {
+          setPaymentsError(historyError.message || 'Could not load payment history.');
+        }
+      } finally {
+        if (!cancelled) setPaymentsLoading(false);
+      }
+    };
+    loadPayments();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [navigate, paymentPage, paymentRefreshKey]);
+
+  const matchingProducts = useMemo(() => {
+    const matching = products.filter((product) => {
+      const searchableText = `${getProductName(product)} ${product.category || ''} ${product.vendorName || ''}`.toLowerCase();
+      const matchesQuery = searchableText.includes(query.trim().toLowerCase());
+      const matchesCategory = category === 'all' || product.category === category;
+      return matchesQuery && matchesCategory;
+    });
+
+    if (sortOption === 'price-low') matching.sort((left, right) => Number(left.price) - Number(right.price));
+    if (sortOption === 'price-high') matching.sort((left, right) => Number(right.price) - Number(left.price));
+    if (sortOption === 'name') matching.sort((left, right) => getProductName(left).localeCompare(getProductName(right)));
+    return matching;
+  }, [category, products, query, sortOption]);
+
+  const wishlistProducts = useMemo(
+    () => products.filter((product) => wishlist.includes(String(getProductId(product)))),
+    [products, wishlist],
+  );
+  const cartTotal = cart.reduce((total, item) => total + Number(item.price || 0) * item.quantity, 0);
+  const cartItemCount = cart.reduce((total, item) => total + item.quantity, 0);
+  const pendingPayments = paymentSummary.pendingPayments;
+  const paymentMetricsUnavailable = paymentsLoading || Boolean(paymentsError);
+
+  useEffect(() => {
+    if (pendingPayments === 0) return undefined;
+    const timer = window.setInterval(() => {
+      setPaymentRefreshKey((current) => current + 1);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [pendingPayments]);
+
+  const handleAddToCart = (product) => {
+    const id = getProductId(product);
+    const currentQuantity = cart.find((item) => getProductId(item) === id)?.quantity || 0;
+    const stock = Number(product.stock);
+    if (Number.isFinite(stock) && currentQuantity >= stock) {
+      setNotice(`Only ${stock} ${stock === 1 ? 'unit is' : 'units are'} available for ${getProductName(product)}.`);
+      return;
+    }
+    const nextCart = addToCart(product);
+    setCart(nextCart);
+    setNotice(`${getProductName(product)} added to your cart.`);
+  };
+
+  const startCheckout = (items, clearCartOnSuccess = false) => {
+    if (!items.length) return;
+    setCheckout({ items, clearCartOnSuccess });
+  };
+
+  const handlePaymentComplete = useCallback((transaction) => {
+    setPayments((current) => [
+      transaction,
+      ...current.filter((item) => item.checkoutRequestID !== transaction.checkoutRequestID),
+    ].slice(0, 10));
+    setPaymentPage(1);
+    setPaymentRefreshKey((current) => current + 1);
+    if (checkout?.clearCartOnSuccess) {
+      writeCart([]);
+      setCart([]);
+    }
+  }, [checkout]);
+
+  const updateCustomerProfile = async (updates) => {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) throw new Error('Your session expired. Please sign in again.');
+    const response = await fetch(`${BACKEND_URL}/api/customer/profile`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(updates),
+    });
+    const data = await response.json();
+    if (response.status === 401) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+      navigate('/login', { replace: true });
+      throw new Error('Your session expired. Please sign in again.');
+    }
+    if (response.status === 403) {
+      navigate('/unauthorized', { replace: true });
+      throw new Error('You are not allowed to update this profile.');
+    }
+    if (!response.ok) throw new Error(data.message || 'Could not save your profile.');
+    setProfileLoadError('');
+    return data.profile;
+  };
+
+  const toggleWishlist = (product) => {
+    const id = String(getProductId(product));
+    const nextWishlist = wishlist.includes(id)
+      ? wishlist.filter((itemId) => itemId !== id)
+      : [...wishlist, id];
+    writeWishlist(nextWishlist);
+    setWishlist(nextWishlist);
+  };
+
+  const changeQuantity = (productId, change) => {
+    const item = cart.find((cartItem) => getProductId(cartItem) === productId);
+    if (change > 0 && item && Number.isFinite(Number(item.stock)) && item.quantity >= Number(item.stock)) {
+      setNotice(`Only ${item.stock} ${Number(item.stock) === 1 ? 'unit is' : 'units are'} available for ${getProductName(item)}.`);
+      return;
+    }
+    const nextCart = cart
+      .map((item) => (getProductId(item) === productId
+        ? { ...item, quantity: item.quantity + change }
+        : item))
+      .filter((item) => item.quantity > 0);
+    writeCart(nextCart);
+    setCart(nextCart);
+  };
+
+  const removeFromCart = (productId) => {
+    const nextCart = cart.filter((item) => getProductId(item) !== productId);
+    writeCart(nextCart);
+    setCart(nextCart);
+  };
 
   const handleLogout = async () => {
     if (isLoggingOut) return;
     setIsLoggingOut(true);
-    try { await fetch(`${BACKEND_URL}/auth/logout`, { method: 'GET', credentials: 'include' }); }
-    catch { /* ignore */ }
-    finally {
+    try {
+      await fetch(`${BACKEND_URL}/auth/logout`, { method: 'GET', credentials: 'include' });
+    } catch (logoutError) {
+      console.error('Could not end the server session:', logoutError);
+    } finally {
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(USER_KEY);
       sessionStorage.removeItem('pending_otp_email');
@@ -71,179 +386,907 @@ export default function CustomerDashboard() {
     }
   };
 
-  return (
-    <div style={{ minHeight: '100vh', backgroundColor: '#FAFAF9', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif', color: '#111827' }}>
+  const selectSection = (section) => {
+    setActiveSection(section);
+    if (section === 'dashboard' || section === 'orders') {
+      setPaymentPage(1);
+      setPaymentRefreshKey((current) => current + 1);
+    }
+    setNotice('');
+    setAccountNotice('');
+    setAccountError('');
+    setNotificationsOpen(false);
+    setProfileMenuOpen(false);
+  };
 
-      {/* Header */}
-      <header style={{ backgroundColor: '#FFFFFF', borderBottom: '1px solid #E7E5E4', padding: '16px 32px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'sticky', top: 0, zIndex: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: 'linear-gradient(135deg, #B45309 0%, #7C2D12 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#FEF3C7' }}>
-            <IconGlobe size={20} />
-          </div>
-          <span style={{ fontWeight: '700', fontSize: '17px', letterSpacing: '-0.01em' }}>African Collection</span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <button style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 12px', borderRadius: '8px', background: '#F5F5F4', border: 'none', cursor: 'pointer', color: '#374151' }}>
-            <IconCart size={18} />
-            <span style={{ fontSize: '13px', fontWeight: '600' }}>Cart</span>
-          </button>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '5px 12px', borderRadius: '999px', backgroundColor: '#F5F5F4' }}>
-            {user.avatar ? (
-              <img src={user.avatar} alt={displayName} style={{ width: '28px', height: '28px', borderRadius: '50%', objectFit: 'cover' }} />
-            ) : (
-              <div style={{ width: '28px', height: '28px', borderRadius: '50%', background: 'linear-gradient(135deg, #B45309 0%, #7C2D12 100%)', color: '#FFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: '700' }}>{initials}</div>
-            )}
-            <span style={{ fontSize: '14px', fontWeight: '600', color: '#374151' }}>{displayName}</span>
-          </div>
-          <button onClick={handleLogout} disabled={isLoggingOut}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '14px', fontWeight: '600', color: '#B91C1C', backgroundColor: '#FEF2F2', border: '1px solid #FECACA', borderRadius: '8px', cursor: isLoggingOut ? 'not-allowed' : 'pointer' }}>
-            <IconLogout size={16} /> {isLoggingOut ? 'Signing out…' : 'Logout'}
-          </button>
-        </div>
-      </header>
+  const handleAddressSubmit = async (event) => {
+    event.preventDefault();
+    const nextAddress = {
+      ...addressForm,
+      id: editingAddressId || `${Date.now()}`,
+      isDefault: addressForm.isDefault || addresses.length === 0,
+    };
+    let nextAddresses = addresses.filter((address) => address.id !== editingAddressId);
+    if (nextAddress.isDefault) {
+      nextAddresses = nextAddresses.map((address) => ({ ...address, isDefault: false }));
+    } else if (!nextAddresses.some((address) => address.isDefault)) {
+      nextAddress.isDefault = true;
+    }
+    nextAddresses = [nextAddress, ...nextAddresses];
 
-      <main style={{ padding: '32px', maxWidth: '1280px', margin: '0 auto' }}>
+    try {
+      const profile = await updateCustomerProfile({ addresses: nextAddresses });
+      setAddresses(profile.addresses);
+      setAddressForm(EMPTY_ADDRESS);
+      setEditingAddressId('');
+      setAccountError('');
+      setAccountNotice('Address saved.');
+    } catch (saveError) {
+      setAccountError(saveError.message || 'Could not save the address.');
+      setAccountNotice('');
+    }
+  };
 
-        {/* Hero */}
-        <section style={{ borderRadius: '20px', overflow: 'hidden', position: 'relative', marginBottom: '28px', minHeight: '260px', display: 'flex', alignItems: 'center' }}>
-          <img src="https://images.unsplash.com/photo-1531384441138-2736e62e0919?auto=format&fit=crop&w=1600&q=80" alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
-          <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(90deg, rgba(60,20,5,0.85) 0%, rgba(60,20,5,0.5) 60%, rgba(60,20,5,0.15) 100%)' }} />
-          <div style={{ position: 'relative', padding: '40px', color: '#FFFFFF', maxWidth: '560px' }}>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 12px', borderRadius: '999px', background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.25)', fontSize: '12px', fontWeight: '600', marginBottom: '14px', letterSpacing: '0.04em' }}>
-              <IconCheck size={14} /> NEW SEASON
+  const editAddress = (address) => {
+    setAddressForm({
+      fullName: address.fullName || '',
+      phone: address.phone || '',
+      addressLine: address.addressLine || '',
+      city: address.city || '',
+      county: address.county || '',
+      isDefault: Boolean(address.isDefault),
+    });
+    setEditingAddressId(address.id);
+    setAccountNotice('');
+    setAccountError('');
+  };
+
+  const deleteAddress = async (addressId) => {
+    let nextAddresses = addresses.filter((address) => address.id !== addressId);
+    if (addresses.find((address) => address.id === addressId)?.isDefault && nextAddresses.length) {
+      nextAddresses = nextAddresses.map((address, index) => ({ ...address, isDefault: index === 0 }));
+    }
+    try {
+      const profile = await updateCustomerProfile({ addresses: nextAddresses });
+      setAddresses(profile.addresses);
+      if (editingAddressId === addressId) {
+        setAddressForm(EMPTY_ADDRESS);
+        setEditingAddressId('');
+      }
+      setAccountError('');
+      setAccountNotice('Address removed.');
+    } catch (saveError) {
+      setAccountError(saveError.message || 'Could not remove the address.');
+      setAccountNotice('');
+    }
+  };
+
+  const setDefaultAddress = async (addressId) => {
+    const nextAddresses = addresses.map((address) => ({
+      ...address,
+      isDefault: address.id === addressId,
+    }));
+    try {
+      const profile = await updateCustomerProfile({ addresses: nextAddresses });
+      setAddresses(profile.addresses);
+      setAccountError('');
+      setAccountNotice('Default address updated.');
+    } catch (saveError) {
+      setAccountError(saveError.message || 'Could not update the default address.');
+      setAccountNotice('');
+    }
+  };
+
+  const savePaymentPhone = async (event) => {
+    event.preventDefault();
+    const normalizedPhone = phoneDraft.replace(/[\s-]/g, '');
+    if (!/^(?:\+?254|0)[17]\d{8}$/.test(normalizedPhone)) {
+      setAccountError('Enter a valid Kenyan mobile number, such as 0712345678.');
+      setAccountNotice('');
+      return;
+    }
+    const localPhone = normalizedPhone.startsWith('+254')
+      ? `0${normalizedPhone.slice(4)}`
+      : normalizedPhone.startsWith('254')
+        ? `0${normalizedPhone.slice(3)}`
+        : normalizedPhone;
+    try {
+      const profile = await updateCustomerProfile({ mpesaPhone: localPhone });
+      setSavedPhone(profile.mpesaPhone || localPhone);
+      setPhoneDraft(profile.mpesaPhone || localPhone);
+      setAccountError('');
+      setAccountNotice('M-Pesa number saved to your account.');
+    } catch (saveError) {
+      setAccountError(saveError.message || 'Could not save the M-Pesa number.');
+      setAccountNotice('');
+    }
+  };
+
+  const saveProfile = async (event) => {
+    event.preventDefault();
+    try {
+      const profile = await updateCustomerProfile({ name: profileName, phone: profilePhone });
+      setProfileName(profile.name || '');
+      setProfilePhone(profile.phone || '');
+      try {
+        localStorage.setItem(USER_KEY, JSON.stringify({ ...user, name: profile.name, phone: profile.phone }));
+      } catch (storageError) {
+        console.error('Could not update cached user profile:', storageError);
+      }
+      setAccountError('');
+      setAccountNotice('Profile updated.');
+    } catch (saveError) {
+      setAccountError(saveError.message || 'Could not update your profile.');
+      setAccountNotice('');
+    }
+  };
+
+  const sendChatMessage = async (event) => {
+    event.preventDefault();
+    const message = chatInput.trim();
+    if (!message || chatLoading) return;
+
+    const nextMessages = [...chatMessages, { role: 'user', content: message }];
+    setChatMessages(nextMessages);
+    setChatInput('');
+    setChatLoading(true);
+
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message,
+          history: chatMessages.slice(-10),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'The AI assistant is unavailable.');
+      setChatMessages((current) => [...current, { role: 'assistant', content: data.reply }]);
+    } catch (chatError) {
+      setChatMessages((current) => [
+        ...current,
+        { role: 'assistant', content: chatError.message || 'The AI assistant is unavailable.' },
+      ]);
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  const productCards = (items) => (
+    <div className="customer-product-grid">
+      {items.map((product) => {
+        const id = String(getProductId(product));
+        const image = getProductImage(product);
+        const isWishlisted = wishlist.includes(id);
+        const isOutOfStock = Number(product.stock || 0) <= 0;
+        return (
+          <article className="customer-product-card" key={id}>
+            <div className="customer-product-image">
+              <img
+                src={image || DEFAULT_PRODUCT_IMAGE}
+                alt={getProductName(product)}
+                loading="lazy"
+                onError={(event) => { event.currentTarget.src = DEFAULT_PRODUCT_IMAGE; }}
+              />
+              <button
+                className={`wishlist-toggle${isWishlisted ? ' is-wishlisted' : ''}`}
+                type="button"
+                aria-label={isWishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
+                aria-pressed={isWishlisted}
+                onClick={() => toggleWishlist(product)}
+              >
+                <IconHeart size={17} />
+              </button>
             </div>
-            <h1 style={{ fontSize: '32px', fontWeight: '700', margin: '0 0 8px 0', letterSpacing: '-0.02em' }}>Welcome back, {displayName}</h1>
-            <p style={{ margin: '0 0 22px 0', fontSize: '15px', opacity: 0.92, lineHeight: 1.55 }}>
-              Discover handcrafted African fashion — clothing, shoes, and accessories sourced directly from verified vendors across the continent.
-            </p>
-            <button onClick={() => document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' })}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '12px 22px', borderRadius: '10px', backgroundColor: '#FFFFFF', color: '#7C2D12', fontWeight: '700', fontSize: '15px', border: 'none', cursor: 'pointer' }}>
-              Browse Catalog <IconTrendArrow />
-            </button>
-          </div>
-        </section>
-
-        {/* Stats */}
-        <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '28px' }}>
-          {[
-            { label: 'Available Products', value: products.length, icon: <IconPackage size={20} />, tint: '#FEF3C7', accent: '#B45309' },
-            { label: 'Wishlist', value: 0, icon: <IconHeart size={20} />, tint: '#FCE7F3', accent: '#BE185D' },
-            { label: 'Orders', value: 0, icon: <IconCart size={20} />, tint: '#EFF6FF', accent: '#2563EB' },
-            { label: 'Loyalty Points', value: 0, icon: <IconTrophy size={20} />, tint: '#F5F3FF', accent: '#7C3AED' },
-          ].map((s) => (
-            <div key={s.label} style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', padding: '20px', border: '1px solid #F5F5F4', boxShadow: '0 1px 3px rgba(0,0,0,0.03)', display: 'flex', alignItems: 'center', gap: '16px' }}>
-              <div style={{ width: '44px', height: '44px', borderRadius: '12px', backgroundColor: s.tint, color: s.accent, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{s.icon}</div>
-              <div>
-                <div style={{ fontSize: '22px', fontWeight: '700', color: s.accent }}>{s.value}</div>
-                <div style={{ fontSize: '13px', color: '#6B7280', fontWeight: '500' }}>{s.label}</div>
+            <div className="customer-product-details">
+              <span className="product-category">{product.category || 'Collection'}</span>
+              <h3 title={getProductName(product)}>{getProductName(product)}</h3>
+              <p className="product-vendor">{product.vendorName || 'African Collection'}</p>
+              <div className="customer-product-footer">
+                <strong>{formatPrice(product.price)}</strong>
+                <div className="customer-product-actions">
+                  <button
+                    type="button"
+                    className="add-cart-button"
+                    disabled={isOutOfStock}
+                    onClick={() => handleAddToCart(product)}
+                  >
+                    <IconCart size={15} /> {isOutOfStock ? 'Sold out' : 'Add'}
+                  </button>
+                  <button
+                    type="button"
+                    className="buy-now-button"
+                    disabled={isOutOfStock}
+                    onClick={() => startCheckout([{ ...product, quantity: 1 }])}
+                  >
+                    Buy now
+                  </button>
+                </div>
               </div>
             </div>
-          ))}
-        </section>
+          </article>
+        );
+      })}
+    </div>
+  );
 
-        {/* Filters */}
-        <section id="catalog" style={{ display: 'flex', gap: '16px', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap' }}>
-          <div style={{ position: 'relative', flex: '1 1 320px', minWidth: '240px' }}>
-            <div style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: '#9CA3AF' }}><IconSearch size={18} /></div>
-            <input type="text" placeholder="Search products, designers, styles…" value={query} onChange={(e) => setQuery(e.target.value)}
-              style={{ width: '100%', height: '46px', paddingLeft: '42px', paddingRight: '14px', borderRadius: '12px', border: '1px solid #E7E5E4', fontSize: '15px', outline: 'none', backgroundColor: '#FFFFFF', boxSizing: 'border-box' }} />
+  const renderMainContent = () => {
+    if (activeSection === 'orders') {
+      const firstVisiblePayment = paymentPagination.total
+        ? (paymentPagination.page - 1) * paymentPagination.limit + 1
+        : 0;
+      const lastVisiblePayment = Math.min(
+        paymentPagination.page * paymentPagination.limit,
+        paymentPagination.total,
+      );
+      return (
+        <section className="customer-panel">
+          <div className="panel-heading">
+            <div><h2>Recent Orders</h2><p>Checkout and payment updates</p></div>
           </div>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {paymentsError && (
+            <div className="payment-history-error" role="alert">
+              <span>{paymentsError}</span>
+              <button type="button" className="text-link" onClick={() => setPaymentRefreshKey((current) => current + 1)}>
+                Try again
+              </button>
+            </div>
+          )}
+          {paymentsLoading && payments.length === 0 ? (
+            <p className="inline-empty">Loading your payment history...</p>
+          ) : payments.length ? (
+            <ul className="order-history-list">
+              {payments.map((payment) => (
+                <li key={payment.checkoutRequestID}>
+                  <div className="order-history-main">
+                    <strong>{payment.items?.map((item) => `${item.name} × ${item.quantity}`).join(', ') || 'African Collection order'}</strong>
+                    <small>{new Date(payment.createdAt).toLocaleString('en-KE')}</small>
+                    {payment.mpesaReceiptNumber && <small>M-Pesa receipt: {payment.mpesaReceiptNumber}</small>}
+                    {payment.deliveryAddress && (
+                      <small>Delivery to: {payment.deliveryAddress.addressLine}, {payment.deliveryAddress.city}</small>
+                    )}
+                    {getPaymentStatus(payment) === 'failed' && payment.resultDesc && (
+                      <small>{payment.resultDesc}</small>
+                    )}
+                  </div>
+                  <strong>{formatPrice(payment.amount)}</strong>
+                  <span className={`payment-status status-${getPaymentStatus(payment)}`}>{getPaymentStatus(payment)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : !paymentsLoading && !paymentsError ? (
+            <div className="customer-empty-panel">
+              <IconPackage size={36} />
+              <h2>No orders yet</h2>
+              <p>Your M-Pesa payments and orders will appear here.</p>
+              <button type="button" className="primary-button" onClick={() => selectSection('shop')}>Explore products</button>
+            </div>
+          ) : null}
+          {paymentPagination.totalPages > 1 && (
+            <div className="payment-history-pagination" aria-label="Payment history pages">
+              <span>Showing {firstVisiblePayment}–{lastVisiblePayment} of {paymentPagination.total} payments</span>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setPaymentPage(Math.max(1, paymentPagination.page - 1))}
+                  disabled={paymentPagination.page <= 1 || paymentsLoading}
+                >
+                  Previous
+                </button>
+                <span>Page {paymentPagination.page} of {paymentPagination.totalPages}</span>
+                <button
+                  type="button"
+                  onClick={() => setPaymentPage(Math.min(paymentPagination.totalPages, paymentPagination.page + 1))}
+                  disabled={paymentPagination.page >= paymentPagination.totalPages || paymentsLoading}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      );
+    }
+
+    if (activeSection === 'wishlist') {
+      return (
+        <section className="customer-panel">
+          <div className="panel-heading">
+            <div><h2>My Wishlist</h2><p>Your saved favorites</p></div>
+            <span className="product-count">{wishlistProducts.length} items</span>
+          </div>
+          {wishlistProducts.length
+            ? productCards(wishlistProducts)
+            : <p className="inline-empty">Tap the heart on a product to save it here.</p>}
+        </section>
+      );
+    }
+
+    if (activeSection === 'cart') {
+      return (
+        <section className="customer-panel">
+          <div className="panel-heading">
+            <div><h2>My Cart</h2><p>Review items before checkout</p></div>
+            <span className="product-count">{cartItemCount} items</span>
+          </div>
+          <CartContents cart={cart} onChangeQuantity={changeQuantity} onRemove={removeFromCart} />
+          <div className="cart-total"><span>Total</span><strong>{formatPrice(cartTotal)}</strong></div>
+          {cart.length > 0 && (
+            <button type="button" className="pay-cart-button" onClick={() => startCheckout(cart, true)}>
+              Proceed to M-Pesa payment
+            </button>
+          )}
+        </section>
+      );
+    }
+
+    if (activeSection === 'addresses') {
+      return (
+        <section className="customer-panel account-panel">
+          <div className="panel-heading">
+            <div><h2>My Addresses</h2><p>Save and manage your delivery details</p></div>
+          </div>
+          {profileLoading && <p className="inline-empty">Loading saved addresses...</p>}
+          {profileLoadError && <p className="inline-error" role="alert">{profileLoadError}</p>}
+          {accountNotice && <p className="account-notice" role="status">{accountNotice}</p>}
+          {accountError && <p className="inline-error" role="alert">{accountError}</p>}
+          <p className="account-storage-note">
+            Addresses are saved to your account and can be selected during M-Pesa checkout.
+          </p>
+          {addresses.length > 0 && (
+            <div className="saved-address-list">
+              {addresses.map((address) => (
+                <article className="saved-address-card" key={address.id}>
+                  <div>
+                    <strong>{address.fullName}</strong>
+                    {address.isDefault && <span className="default-address-badge">Default</span>}
+                    <p>{address.addressLine}, {address.city}, {address.county}</p>
+                    <small>{address.phone}</small>
+                  </div>
+                  <div className="address-actions">
+                    {!address.isDefault && (
+                      <button type="button" className="text-link" onClick={() => setDefaultAddress(address.id)}>Make default</button>
+                    )}
+                    <button type="button" className="text-link" onClick={() => editAddress(address)}>Edit</button>
+                    <button type="button" className="text-link address-remove" onClick={() => deleteAddress(address.id)}>Remove</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+          <form className="account-form" onSubmit={handleAddressSubmit}>
+            <h3>{editingAddressId ? 'Edit address' : 'Add an address'}</h3>
+            <div className="account-form-grid">
+              <label>
+                Full name
+                <input
+                  required
+                  maxLength="100"
+                  value={addressForm.fullName}
+                  onChange={(event) => setAddressForm((current) => ({ ...current, fullName: event.target.value }))}
+                />
+              </label>
+              <label>
+                Phone number
+                <input
+                  required
+                  type="tel"
+                  autoComplete="tel"
+                  value={addressForm.phone}
+                  onChange={(event) => setAddressForm((current) => ({ ...current, phone: event.target.value }))}
+                />
+              </label>
+              <label className="account-form-wide">
+                Street / delivery address
+                <input
+                  required
+                  maxLength="180"
+                  value={addressForm.addressLine}
+                  onChange={(event) => setAddressForm((current) => ({ ...current, addressLine: event.target.value }))}
+                />
+              </label>
+              <label>
+                Town / city
+                <input
+                  required
+                  maxLength="80"
+                  value={addressForm.city}
+                  onChange={(event) => setAddressForm((current) => ({ ...current, city: event.target.value }))}
+                />
+              </label>
+              <label>
+                County
+                <input
+                  required
+                  maxLength="80"
+                  value={addressForm.county}
+                  onChange={(event) => setAddressForm((current) => ({ ...current, county: event.target.value }))}
+                />
+              </label>
+            </div>
+            <label className="default-address-toggle">
+              <input
+                type="checkbox"
+                checked={addressForm.isDefault}
+                onChange={(event) => setAddressForm((current) => ({ ...current, isDefault: event.target.checked }))}
+              />
+              Set as default address
+            </label>
+            <div className="account-form-actions">
+              {editingAddressId && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    setAddressForm(EMPTY_ADDRESS);
+                    setEditingAddressId('');
+                  }}
+                >
+                  Cancel edit
+                </button>
+              )}
+              <button type="submit" className="primary-button" disabled={profileLoading}>
+                {editingAddressId ? 'Save address' : 'Add address'}
+              </button>
+            </div>
+          </form>
+        </section>
+      );
+    }
+
+    if (activeSection === 'payment-methods') {
+      return (
+        <section className="customer-panel account-panel">
+          <div className="panel-heading">
+            <div><h2>Payment Methods</h2><p>Manage your M-Pesa checkout number</p></div>
+          </div>
+          {profileLoading && <p className="inline-empty">Loading saved payment method...</p>}
+          {profileLoadError && <p className="inline-error" role="alert">{profileLoadError}</p>}
+          {accountNotice && <p className="account-notice" role="status">{accountNotice}</p>}
+          {accountError && <p className="inline-error" role="alert">{accountError}</p>}
+          <article className="saved-payment-card">
+            <span className="mpesa-mark">M-PESA</span>
+            <div>
+              <strong>Mobile money</strong>
+              <p>{savedPhone || 'No M-Pesa number saved'}</p>
+            </div>
+            <span className="payment-method-active">{savedPhone ? 'Saved' : 'Not set up'}</span>
+          </article>
+          <form className="account-form payment-method-form" onSubmit={savePaymentPhone}>
+            <h3>{savedPhone ? 'Update M-Pesa number' : 'Add M-Pesa number'}</h3>
+            <label>
+              Kenyan mobile number
+              <input
+                type="tel"
+                autoComplete="tel"
+                inputMode="tel"
+                placeholder="0712 345 678"
+                value={phoneDraft}
+                onChange={(event) => setPhoneDraft(event.target.value)}
+                required
+              />
+            </label>
+            <p className="account-storage-note">Saved to your account and prefilled at checkout. Your number is only sent when you request an M-Pesa payment.</p>
+            <button type="submit" className="primary-button" disabled={profileLoading}>Save M-Pesa number</button>
+          </form>
+        </section>
+      );
+    }
+
+    if (activeSection === 'support') {
+      return (
+        <section className="customer-panel account-panel support-panel">
+          <div className="panel-heading">
+            <div><h2>Customer Support</h2><p>Quick help for shopping and account tasks</p></div>
+          </div>
+          <div className="support-faq-grid">
+            <article>
+              <h3>How do I pay?</h3>
+              <p>Add available products to your cart and choose M-Pesa checkout. Approve the STK prompt on your phone.</p>
+              <button type="button" className="text-link" onClick={() => selectSection('payment-methods')}>Manage M-Pesa number</button>
+            </article>
+            <article>
+              <h3>Where can I see my purchases?</h3>
+              <p>Payment attempts and confirmation updates are listed in Recent Orders.</p>
+              <button type="button" className="text-link" onClick={() => selectSection('orders')}>View my orders</button>
+            </article>
+            <article>
+              <h3>How do I manage my account?</h3>
+              <p>Update your contact details and saved addresses from the account menu.</p>
+              <button type="button" className="text-link" onClick={() => selectSection('addresses')}>Manage addresses</button>
+            </article>
+          </div>
+          {import.meta.env.VITE_SUPPORT_EMAIL ? (
+            <a className="support-contact-link" href={`mailto:${import.meta.env.VITE_SUPPORT_EMAIL}`}>Email customer support</a>
+          ) : (
+            <p className="account-storage-note">Direct support email is not configured yet. Ask the store administrator for help.</p>
+          )}
+        </section>
+      );
+    }
+
+    if (activeSection === 'profile') {
+      return (
+        <section className="customer-panel account-panel">
+          <div className="panel-heading">
+            <div><h2>My Profile</h2><p>Update your account contact details</p></div>
+          </div>
+          {profileLoading && <p className="inline-empty">Loading your profile...</p>}
+          {profileLoadError && <p className="inline-error" role="alert">{profileLoadError}</p>}
+          {accountNotice && <p className="account-notice" role="status">{accountNotice}</p>}
+          {accountError && <p className="inline-error" role="alert">{accountError}</p>}
+          <form className="account-form payment-method-form" onSubmit={saveProfile}>
+            <label>
+              Full name
+              <input
+                required
+                maxLength="100"
+                value={profileName}
+                onChange={(event) => setProfileName(event.target.value)}
+              />
+            </label>
+            <label>
+              Email address
+              <input type="email" value={user.email || ''} disabled />
+            </label>
+            <label>
+              Phone number
+              <input
+                type="tel"
+                autoComplete="tel"
+                value={profilePhone}
+                onChange={(event) => setProfilePhone(event.target.value)}
+              />
+            </label>
+            <button type="submit" className="primary-button" disabled={profileLoading}>Save profile</button>
+          </form>
+        </section>
+      );
+    }
+
+    if (activeSection === 'settings') {
+      return (
+        <section className="customer-panel customer-empty-panel">
+          <IconSettings size={36} />
+          <h2>Settings</h2>
+          <p>Manage the details used for shopping and checkout.</p>
+          <div className="account-shortcuts">
+            <button type="button" className="text-link" onClick={() => selectSection('profile')}>Edit profile</button>
+            <button type="button" className="text-link" onClick={() => selectSection('addresses')}>Manage addresses</button>
+            <button type="button" className="text-link" onClick={() => selectSection('payment-methods')}>Manage payment methods</button>
+          </div>
+        </section>
+      );
+    }
+
+    const isShop = activeSection === 'shop';
+    const displayedProducts = isShop ? matchingProducts : matchingProducts.slice(0, 10);
+
+    return (
+      <>
+        {!isShop && (
+          <section className="customer-hero">
+            <div className="hero-copy">
+              <span className="hero-eyebrow">AFRICAN COLLECTION</span>
+              <h1>Hello, {displayName}! <span aria-hidden="true">👋</span></h1>
+              <p>Discover beautiful African fashion, explore new collections and enjoy your shopping experience.</p>
+              <button type="button" className="primary-button" onClick={() => selectSection('shop')}>
+                Start Shopping <span aria-hidden="true">→</span>
+              </button>
+            </div>
+          </section>
+        )}
+
+        <section className="customer-stats" aria-label="Shopping summary">
+          <StatCard icon={<IconPackage size={21} />} label="Total Checkouts" value={paymentMetricsUnavailable ? '—' : paymentSummary.totalPayments} hint="All checkout attempts" tone="violet" />
+          <StatCard icon={<IconClock size={21} />} label="Pending Payments" value={paymentMetricsUnavailable ? '—' : pendingPayments} hint="Awaiting M-Pesa confirmation" tone="orange" />
+          <StatCard icon={<IconCheck size={21} />} label="Paid Checkouts" value={paymentMetricsUnavailable ? '—' : paymentSummary.successfulPayments} hint="Payment confirmed" tone="green" />
+          <StatCard icon={<span className="currency-icon">KSh</span>} label="Total Spent" value={paymentMetricsUnavailable ? '—' : formatPrice(paymentSummary.totalSpent)} hint="Successful payments" tone="blue" />
+        </section>
+        <section className="customer-panel top-categories-panel" aria-label="Top categories">
+          <div className="panel-heading">
+            <div><h2>Top Categories</h2></div>
+          </div>
+          <div className="top-categories-grid">
             {[
-              { id: 'all', label: 'All' },
-              { id: 'clothing', label: 'Clothing' },
-              { id: 'shoes', label: 'Shoes' },
-              { id: 'accessories', label: 'Accessories' },
-            ].map((c) => (
-              <button key={c.id} onClick={() => setCategory(c.id)}
-                style={{ padding: '10px 18px', borderRadius: '999px', border: category === c.id ? '1px solid #B45309' : '1px solid #E7E5E4', backgroundColor: category === c.id ? '#B45309' : '#FFFFFF', color: category === c.id ? '#FFFFFF' : '#374151', fontSize: '14px', fontWeight: '600', cursor: 'pointer' }}>
-                {c.label}
+              { value: 'all', label: 'All Products', icon: <IconPackage size={25} /> },
+              { value: 'electronics', label: 'Electronics', icon: <IconSettings size={25} /> },
+              { value: 'handbags-wallets', label: 'Handbags and Wallets', icon: <IconPackage size={25} /> },
+              { value: 'clothing', label: 'Fashion', icon: <IconGlobe size={25} /> },
+              { value: 'shoes', label: 'Shoes', icon: <IconCart size={25} /> },
+              { value: 'accessories', label: 'Accessories', icon: <IconHeart size={25} /> },
+            ].map((item) => (
+              <button
+                type="button"
+                key={item.value}
+                className="top-category-card"
+                onClick={() => setCategory(item.value)}
+                aria-pressed={category === item.value}
+              >
+                <span className="top-category-icon">{item.icon}</span>
+                <span>{item.label}</span>
               </button>
             ))}
           </div>
         </section>
-
-        {/* Product grid */}
-        <section>
+        <section className="customer-panel products-panel" id="products">
+          <div className="panel-heading">
+            <div>
+              <h2>{isShop ? 'Shop Products' : 'Explore Our Collection'}</h2>
+              <p>Find something special for yourself.</p>
+            </div>
+            <span className="product-count">{matchingProducts.length} products</span>
+          </div>
+          <div className="product-filters">
+            <label className="dashboard-search">
+              <IconSearch size={17} />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search products..."
+                aria-label="Search products"
+              />
+            </label>
+            <select value={sortOption} onChange={(event) => setSortOption(event.target.value)} aria-label="Sort products">
+              <option value="newest">Sort: Newest</option>
+              <option value="price-low">Price: Low to High</option>
+              <option value="price-high">Price: High to Low</option>
+              <option value="name">Name: A to Z</option>
+            </select>
+          </div>
+          {notice && <p className="cart-notice" role="status">{notice}</p>}
           {loading ? (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '20px' }}>
-              {[...Array(8)].map((_, i) => (
-                <div key={i} style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', overflow: 'hidden', border: '1px solid #F5F5F4' }}>
-                  <div style={{ width: '100%', aspectRatio: '1', backgroundColor: '#F5F5F4' }} />
-                  <div style={{ padding: '16px' }}>
-                    <div style={{ height: '14px', width: '70%', backgroundColor: '#F5F5F4', borderRadius: '4px', marginBottom: '8px' }} />
-                    <div style={{ height: '12px', width: '40%', backgroundColor: '#F5F5F4', borderRadius: '4px' }} />
-                  </div>
-                </div>
-              ))}
-            </div>
+            <p className="inline-empty">Loading products...</p>
           ) : error ? (
-            <div style={{ padding: '60px 20px', textAlign: 'center', backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #F5F5F4' }}>
-              <p style={{ color: '#B91C1C', fontWeight: '600' }}>{error}</p>
-            </div>
-          ) : products.length === 0 ? (
-            <div style={{ padding: '60px 20px', textAlign: 'center', backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #F5F5F4' }}>
-              <div style={{ color: '#9CA3AF', marginBottom: '12px' }}><IconPackage size={40} /></div>
-              <p style={{ color: '#6B7280', fontWeight: '600', margin: 0 }}>No products match your search yet.</p>
-              <p style={{ color: '#9CA3AF', fontSize: '14px', marginTop: '4px' }}>Try another category or check back soon.</p>
-            </div>
+            <p className="inline-error" role="alert">{error}</p>
+          ) : displayedProducts.length ? (
+            productCards(displayedProducts)
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '20px' }}>
-              {products.map((p) => {
-                const img = p.images?.[0] || DEFAULT_PRODUCT_IMAGE;
-                return (
-                  <article key={p._id} style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', overflow: 'hidden', border: '1px solid #F5F5F4', boxShadow: '0 1px 3px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column' }}>
-                    <div style={{ position: 'relative', width: '100%', aspectRatio: '1', overflow: 'hidden', backgroundColor: '#F5F5F4' }}>
-                      <img
-                        src={img}
-                        alt={p.title}
-                        loading="lazy"
-                        onError={(e) => {
-                          e.currentTarget.onerror = null;
-                          e.currentTarget.src = DEFAULT_PRODUCT_IMAGE;
-                        }}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                      />
-                      <button aria-label="Add to wishlist"
-                        style={{ position: 'absolute', top: '12px', right: '12px', width: '34px', height: '34px', borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.95)', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#6B7280' }}>
-                        <IconHeart size={16} />
-                      </button>
-                      {p.stock === 0 && (
-                        <div style={{ position: 'absolute', bottom: '12px', left: '12px', padding: '4px 10px', borderRadius: '999px', backgroundColor: '#111827', color: '#FFFFFF', fontSize: '11px', fontWeight: '700', letterSpacing: '0.04em' }}>OUT OF STOCK</div>
-                      )}
-                    </div>
-                    <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', flex: 1 }}>
-                      <div style={{ fontSize: '11px', color: '#9CA3AF', fontWeight: '600', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: '6px' }}>{p.category}</div>
-                      <h3 style={{ fontSize: '15px', fontWeight: '600', color: '#111827', margin: '0 0 4px 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</h3>
-                      <div style={{ fontSize: '12px', color: '#6B7280', marginBottom: '10px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>by {p.vendorName || 'African Collection Vendor'}</div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '12px', color: '#F59E0B', fontSize: '12px', fontWeight: '600' }}>
-                        <IconStar size={14} /> {p.rating || '—'} <span style={{ color: '#9CA3AF', fontWeight: '500' }}>({p.reviewCount || 0})</span>
-                      </div>
-                      <div style={{ marginTop: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                        <div style={{ fontSize: '17px', fontWeight: '700', color: '#B45309' }}>KSh {Number(p.price).toLocaleString()}</div>
-                        <button disabled={p.stock === 0}
-                          style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 12px', borderRadius: '8px', backgroundColor: p.stock === 0 ? '#E7E5E4' : '#7C2D12', color: p.stock === 0 ? '#9CA3AF' : '#FFFFFF', border: 'none', fontSize: '13px', fontWeight: '600', cursor: p.stock === 0 ? 'not-allowed' : 'pointer' }}>
-                          <IconCart size={14} /> Add
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+            <p className="inline-empty">No products match your search yet.</p>
+          )}
+          {!isShop && !loading && matchingProducts.length > displayedProducts.length && (
+            <button type="button" className="view-products-button" onClick={() => selectSection('shop')}>View all products →</button>
           )}
         </section>
-      </main>
+      </>
+    );
+  };
+
+  return (
+    <div className="customer-dashboard">
+      <aside className="customer-sidebar">
+        <button className="customer-brand" type="button" onClick={() => selectSection('dashboard')}>
+          <span className="brand-symbol"><IconGlobe size={25} /></span>
+          <span><strong>AFRICAN</strong><small>COLLECTION</small></span>
+        </button>
+        <p className="sidebar-label">MENU</p>
+        <nav className="customer-nav" aria-label="Customer navigation">
+          <NavButton active={activeSection === 'dashboard'} icon={<IconGlobe size={19} />} label="Dashboard" onClick={() => selectSection('dashboard')} />
+          <NavButton active={activeSection === 'shop'} icon={<IconPackage size={19} />} label="Shop Products" onClick={() => selectSection('shop')} />
+          <NavButton active={activeSection === 'orders'} icon={<IconPackage size={19} />} label="Recent Orders" onClick={() => selectSection('orders')} />
+          <NavButton active={activeSection === 'wishlist'} icon={<IconHeart size={19} />} label="Wishlist" count={wishlist.length} onClick={() => selectSection('wishlist')} />
+          <NavButton active={activeSection === 'cart'} icon={<IconCart size={19} />} label="My Cart" count={cartItemCount} onClick={() => selectSection('cart')} />
+        </nav>
+        <p className="sidebar-label account-label">ACCOUNT</p>
+        <nav className="customer-nav" aria-label="Account navigation">
+          <NavButton active={activeSection === 'profile'} icon={<IconUser size={19} />} label="My Profile" onClick={() => selectSection('profile')} />
+          <NavButton active={activeSection === 'addresses'} icon={<IconPackage size={19} />} label="Addresses" onClick={() => selectSection('addresses')} />
+          <NavButton active={activeSection === 'payment-methods'} icon={<IconCart size={19} />} label="Payment Methods" onClick={() => selectSection('payment-methods')} />
+          <NavButton active={activeSection === 'settings'} icon={<IconSettings size={19} />} label="Settings" onClick={() => selectSection('settings')} />
+        </nav>
+        <div className="support-card">
+          <span className="support-icon"><IconBell size={23} /></span>
+          <strong>Need Help?</strong>
+          <p>Find answers about shopping, payments, and your account.</p>
+          <button type="button" onClick={() => selectSection('support')}>Contact Support</button>
+        </div>
+        <button className="sidebar-logout" type="button" onClick={handleLogout} disabled={isLoggingOut}>
+          <IconLogout size={18} /><span>{isLoggingOut ? 'Signing out...' : 'Logout'}</span>
+        </button>
+      </aside>
+
+      <div className="customer-content">
+        <header className="customer-topbar">
+          <label className="topbar-search">
+            <IconSearch size={18} />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search products..."
+              aria-label="Search all products"
+            />
+          </label>
+          <div className="topbar-user">
+            <button
+              className="topbar-notifications"
+              type="button"
+              aria-label={`Notifications, ${pendingPayments} pending payments`}
+              aria-expanded={notificationsOpen}
+              onClick={() => {
+                setNotificationsOpen(!notificationsOpen);
+                setProfileMenuOpen(false);
+              }}
+            >
+              <IconBell size={19} />
+              {pendingPayments > 0 && <span>{pendingPayments}</span>}
+            </button>
+            <button className="topbar-cart" type="button" onClick={() => selectSection('cart')} aria-label={`Open cart, ${cartItemCount} items`}>
+              <IconCart size={19} /><span>{cartItemCount}</span>
+            </button>
+            <div className="topbar-profile-menu">
+              <button
+                className="topbar-profile"
+                type="button"
+                aria-expanded={profileMenuOpen}
+                onClick={() => {
+                  setProfileMenuOpen(!profileMenuOpen);
+                  setNotificationsOpen(false);
+                }}
+              >
+                {user.avatar
+                  ? <img className="avatar" src={user.avatar} alt="" />
+                  : <span className="avatar avatar-initials">{initials}</span>}
+                <span className="topbar-user-name"><strong>{displayName}</strong><small>Customer</small></span>
+                <span className="profile-chevron">⌄</span>
+              </button>
+              {profileMenuOpen && (
+                <div className="customer-popover profile-popover">
+                  <button type="button" onClick={() => selectSection('profile')}>My Profile</button>
+                  <button type="button" onClick={() => selectSection('settings')}>Settings</button>
+                  <button type="button" onClick={handleLogout}>Logout</button>
+                </div>
+              )}
+            </div>
+            {notificationsOpen && (
+              <div className="customer-popover notification-popover">
+                <strong>Notifications</strong>
+                {payments.length ? (
+                  payments.slice(0, 3).map((payment) => (
+                    <p key={payment.checkoutRequestID}>
+                      {getPaymentStatus(payment) === 'pending' ? 'Payment awaiting approval' : `Payment ${getPaymentStatus(payment)}`}
+                      <small>{payment.items?.[0]?.name || 'African Collection order'}</small>
+                    </p>
+                  ))
+                ) : <p>{paymentsLoading ? 'Loading payment updates...' : paymentsError ? 'Payment updates could not be loaded.' : 'No payment updates yet.'}</p>}
+                <button type="button" onClick={() => selectSection('orders')}>View orders</button>
+              </div>
+            )}
+          </div>
+        </header>
+
+        <main className="customer-main">
+          {activeSection === 'dashboard' ? (
+            <div className="dashboard-columns">
+              <div className="dashboard-primary">{renderMainContent()}</div>
+            </div>
+          ) : renderMainContent()}
+        </main>
+        <footer className="customer-footer">
+          <div className="customer-footer-content">
+            <div className="customer-footer-brand">
+              <strong>AFRICAN COLLECTION</strong>
+              <p>Discover beautiful African fashion and shop with confidence.</p>
+            </div>
+            <nav className="customer-footer-links" aria-label="Shop links">
+              <strong>Shop</strong>
+              <button type="button" onClick={() => { setCategory('all'); selectSection('shop'); }}>All Products</button>
+              <button type="button" onClick={() => { setCategory('electronics'); selectSection('shop'); }}>Electronics</button>
+              <button type="button" onClick={() => { setCategory('handbags-wallets'); selectSection('shop'); }}>Handbags and Wallets</button>
+              <button type="button" onClick={() => { setCategory('clothing'); selectSection('shop'); }}>Fashion</button>
+              <button type="button" onClick={() => { setCategory('shoes'); selectSection('shop'); }}>Shoes</button>
+              <button type="button" onClick={() => { setCategory('accessories'); selectSection('shop'); }}>Accessories</button>
+            </nav>
+            <nav className="customer-footer-links" aria-label="Customer help">
+              <strong>Customer Care</strong>
+              <button type="button" onClick={() => selectSection('orders')}>Recent Orders</button>
+              <button type="button" onClick={() => selectSection('support')}>Contact Support</button>
+              <button type="button" onClick={() => selectSection('profile')}>My Account</button>
+            </nav>
+          </div>
+          <div className="customer-footer-bottom">
+            <span>© 2026 African Collection. All rights reserved.</span>
+            <span>Made for shoppers across Africa</span>
+          </div>
+        </footer>
+      </div>
+      <div className={`ai-chat${chatOpen ? ' open' : ''}`}>
+        {chatOpen && (
+          <section className="ai-chat-panel" aria-label="African Collection AI assistant">
+            <header className="ai-chat-header">
+              <div><strong>Shopping Assistant</strong><small>AI-powered help</small></div>
+              <button type="button" onClick={() => setChatOpen(false)} aria-label="Close AI assistant"><IconX size={18} /></button>
+            </header>
+            <div className="ai-chat-messages" aria-live="polite">
+              {chatMessages.map((item, index) => (
+                <p className={`ai-chat-message ${item.role}`} key={`${item.role}-${index}`}>{item.content}</p>
+              ))}
+              {chatLoading && <p className="ai-chat-message assistant ai-chat-loading">Thinking...</p>}
+            </div>
+            <form className="ai-chat-form" onSubmit={sendChatMessage}>
+              <input
+                value={chatInput}
+                onChange={(event) => setChatInput(event.target.value)}
+                placeholder="Ask about products..."
+                maxLength={2000}
+                aria-label="Message the AI assistant"
+              />
+              <button type="submit" disabled={chatLoading || !chatInput.trim()} aria-label="Send message">Send</button>
+            </form>
+          </section>
+        )}
+        <button
+          className="ai-chat-toggle"
+          type="button"
+          onClick={() => setChatOpen((current) => !current)}
+          aria-expanded={chatOpen}
+          aria-label={chatOpen ? 'Close AI assistant' : 'Open AI assistant'}
+        >
+          {chatOpen ? <IconX size={22} /> : <span aria-hidden="true">AI</span>}
+        </button>
+      </div>
+      {checkout && (
+        <PaymentModal
+          items={checkout.items}
+          onClose={() => {
+            setCheckout(null);
+            setPaymentPage(1);
+            setPaymentRefreshKey((current) => current + 1);
+          }}
+          onPaid={handlePaymentComplete}
+          initialPhone={savedPhone}
+          addresses={addresses}
+        />
+      )}
     </div>
   );
 }
 
-// Small helper arrow used in the hero
-function IconTrendArrow() {
+function StatCard({ icon, label, value, hint, tone }) {
   return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="5" y1="12" x2="19" y2="12" />
-      <polyline points="12 5 19 12 12 19" />
-    </svg>
+    <article className={`stat-card stat-${tone}`}>
+      <span className="stat-icon">{icon}</span>
+      <span className="stat-copy"><small>{label}</small><strong>{value}</strong><small>{hint}</small></span>
+    </article>
+  );
+}
+
+function NavButton({ active, icon, label, count, onClick }) {
+  return (
+    <button className={`customer-nav-button${active ? ' active' : ''}`} type="button" onClick={onClick} aria-label={label} title={label}>
+      {icon}<span>{label}</span>{count > 0 && <small>{count}</small>}
+    </button>
+  );
+}
+
+function CartContents({ cart, onChangeQuantity, onRemove, compact = false }) {
+  if (!cart.length) return <p className="inline-empty cart-empty">Your cart is empty. Add something you love.</p>;
+
+  return (
+    <ul className={`cart-items${compact ? ' compact' : ''}`}>
+      {cart.map((item) => {
+        const id = getProductId(item);
+        const image = getProductImage(item);
+        return (
+          <li className="cart-item" key={id}>
+            <img src={image || DEFAULT_PRODUCT_IMAGE} alt="" />
+            <div className="cart-item-info">
+              <strong title={getProductName(item)}>{getProductName(item)}</strong>
+              <span>{formatPrice(item.price)}</span>
+              <div className="quantity-control">
+                <button type="button" onClick={() => onChangeQuantity(id, -1)} aria-label={`Decrease ${getProductName(item)} quantity`}>−</button>
+                <span>{item.quantity}</span>
+                <button type="button" onClick={() => onChangeQuantity(id, 1)} aria-label={`Increase ${getProductName(item)} quantity`}><IconPlus size={12} /></button>
+              </div>
+            </div>
+            <button className="remove-cart-item" type="button" onClick={() => onRemove(id)} aria-label={`Remove ${getProductName(item)} from cart`}>
+              <IconX size={15} />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

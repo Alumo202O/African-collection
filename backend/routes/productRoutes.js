@@ -25,6 +25,9 @@ router.delete('/vendor/products/:id', protect, authorize('vendor','admin'), dele
 
 /* Admin-only */
 router.get('/admin/products',           protect, authorize('admin'), adminListProducts);
+router.post('/admin/products',          protect, authorize('admin'), createProduct);
+router.put('/admin/products/:id',       protect, authorize('admin'), updateProduct);
+router.delete('/admin/products/:id',    protect, authorize('admin'), deleteProduct);
 router.put('/admin/products/:id/status',protect, authorize('admin'), adminSetProductStatus);
 
 /* Optional: if you really want admin+vendor to share the create/delete endpoints above,

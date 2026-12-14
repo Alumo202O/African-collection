@@ -1,224 +1,375 @@
-import React, { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom"; // Added for error handling
-import "./Products.css";
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import './Products.css';
 
-const API_URL = "http://localhost:5000/api";
+const API_URL = `${import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000'}/api`;
+const TOKEN_KEY = 'jwt_token';
+const EMPTY_FORM = {
+  title: '',
+  description: '',
+  price: '',
+  category: 'clothing',
+  stock: '0',
+  images: [],
+};
+const PRODUCT_STATUSES = ['active', 'inactive', 'draft', 'out-of-stock', 'suspended'];
+const PRODUCT_CATEGORIES = [
+  { value: 'clothing', label: 'Clothing' },
+  { value: 'shoes', label: 'Shoes' },
+  { value: 'accessories', label: 'Accessories' },
+  { value: 'electronics', label: 'Electronics' },
+  { value: 'handbags-wallets', label: 'Handbags and Wallets' },
+];
+function getAuthHeaders() {
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (!token) throw new Error('Your session expired. Please sign in again.');
+  return { Authorization: `Bearer ${token}` };
+}
 
-function Products() {
+export default function Products() {
+  const navigate = useNavigate();
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [busyProduct, setBusyProduct] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [showForm, setShowForm] = useState(false);
-  const navigate = useNavigate(); // Initialize navigate
+  const [editingId, setEditingId] = useState('');
+  const [form, setForm] = useState(EMPTY_FORM);
 
-  const [form, setForm] = useState({
-    title: "",
-    description: "",
-    price: "",
-    category: "clothing",
-    stock: "",
-    images: [],
-  });
+  const handleAuthError = useCallback((response) => {
+    if (response.status === 401) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem('user_data');
+      navigate('/login', { replace: true });
+      return true;
+    }
+    if (response.status === 403) {
+      navigate('/unauthorized', { replace: true });
+      return true;
+    }
+    return false;
+  }, [navigate]);
 
-  // Correct token key from Login.jsx
-  const getToken = () => localStorage.getItem("jwt_token");
-
-  // Load products
-  const fetchProducts = async () => {
+  const fetchProducts = useCallback(async () => {
     try {
-      setLoading(true);
-      setError("");
-
-      const token = getToken();
-      if (!token) {
-        throw new Error("Authentication token not found. Please log in again.");
-      }
-
       const response = await fetch(`${API_URL}/admin/products`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
+        headers: getAuthHeaders(),
       });
-
-      // Handle 403 Unauthorized specifically
-      if (response.status === 403) {
-        navigate('/unauthorized');
-        return;
-      }
-
+      if (handleAuthError(response)) return;
       const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || data.error || "Unable to load products");
-      }
-
-      setProducts(data.products || []);
-    } catch (err) {
-      setError(err.message);
+      if (!response.ok) throw new Error(data.message || 'Unable to load products.');
+      setProducts(Array.isArray(data.products) ? data.products : []);
+      setError('');
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to load products.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [handleAuthError]);
 
   useEffect(() => {
-    fetchProducts();
-  }, []);
+    const timer = window.setTimeout(fetchProducts, 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchProducts]);
 
-  // Handle form input
-  const handleChange = (e) => {
-    setForm({
-      ...form,
-      [e.target.name]: e.target.value,
+  const filteredProducts = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    return products.filter((product) => {
+      const name = (product.title || product.name || '').toLowerCase();
+      const matchesQuery = name.includes(normalizedQuery);
+      const matchesStatus = statusFilter === 'all' || product.status === statusFilter;
+      const matchesCategory = categoryFilter === 'all' || product.category === categoryFilter;
+      return matchesQuery && matchesStatus && matchesCategory;
     });
+  }, [products, query, statusFilter, categoryFilter]);
+
+  const resetForm = () => {
+    setForm(EMPTY_FORM);
+    setEditingId('');
+    setShowForm(false);
   };
 
-  // Add product
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleChange = (event) => {
+    const { name, value } = event.target;
+    setForm((current) => ({ ...current, [name]: value }));
+  };
 
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setNotice('');
     try {
-      const token = getToken();
-      if (!token) {
-        throw new Error("Authentication token not found. Please log in again.");
-      }
-
-      const response = await fetch(`${API_URL}/admin/products`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+      const headers = { ...getAuthHeaders(), 'Content-Type': 'application/json' };
+      const response = await fetch(
+        editingId ? `${API_URL}/admin/products/${editingId}` : `${API_URL}/admin/products`,
+        {
+          method: editingId ? 'PUT' : 'POST',
+          headers,
+          body: JSON.stringify({
+            ...form,
+            title: form.title.trim(),
+            price: Number(form.price),
+            stock: Number(form.stock),
+            images: form.images.filter(Boolean),
+          }),
         },
-        body: JSON.stringify(form),
-      });
-
-      if (response.status === 403) {
-        navigate('/unauthorized');
-        return;
-      }
-
+      );
+      if (handleAuthError(response)) return;
       const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Product could not be saved.');
 
-      if (!response.ok) {
-        throw new Error(data.message || data.error || "Product could not be added");
-      }
-
-      alert("Product added successfully!");
-
-      setForm({
-        title: "",
-        description: "",
-        price: "",
-        category: "clothing",
-        stock: "",
-        images: [],
-      });
-
-      setShowForm(false);
-      fetchProducts();
-    } catch (err) {
-      alert(err.message);
+      setNotice(editingId ? 'Product updated.' : 'Product added.');
+      resetForm();
+      await fetchProducts();
+    } catch (requestError) {
+      setError(requestError.message || 'Product could not be saved.');
+    } finally {
+      setSaving(false);
     }
   };
 
-  // Delete product
-  const handleDelete = async (id) => {
-    if (!window.confirm("Are you sure you want to delete this product?")) {
-      return;
-    }
+  const startEditing = (product) => {
+    setForm({
+      title: product.title || product.name || '',
+      description: product.description || '',
+      price: String(product.price ?? ''),
+      category: product.category || 'clothing',
+      stock: String(product.stock ?? 0),
+      images: Array.isArray(product.images) ? product.images : [],
+    });
+    setEditingId(product._id);
+    setShowForm(true);
+    setError('');
+    setNotice('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
+  const handleDelete = async (product) => {
+    if (!window.confirm(`Delete "${product.title || product.name}"? This cannot be undone.`)) return;
+    setBusyProduct(product._id);
+    setError('');
+    setNotice('');
     try {
-      const token = getToken();
-      if (!token) {
-        throw new Error("Authentication token not found. Please log in again.");
-      }
-
-      const response = await fetch(`${API_URL}/admin/products/${id}`, {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+      const response = await fetch(`${API_URL}/admin/products/${product._id}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
       });
-
-      if (response.status === 403) {
-        navigate('/unauthorized');
-        return;
-      }
-
+      if (handleAuthError(response)) return;
       const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Product could not be deleted.');
+      setProducts((current) => current.filter((item) => item._id !== product._id));
+      setNotice('Product deleted.');
+    } catch (requestError) {
+      setError(requestError.message || 'Product could not be deleted.');
+    } finally {
+      setBusyProduct('');
+    }
+  };
 
-      if (!response.ok) {
-        throw new Error(data.message || data.error || "Delete failed");
-      }
-
-      alert("Product deleted successfully!");
-      fetchProducts();
-    } catch (err) {
-      alert(err.message);
+  const changeStatus = async (product, status) => {
+    setBusyProduct(product._id);
+    setError('');
+    setNotice('');
+    try {
+      const response = await fetch(`${API_URL}/admin/products/${product._id}/status`, {
+        method: 'PUT',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      if (handleAuthError(response)) return;
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Product status could not be updated.');
+      setProducts((current) => current.map((item) => (
+        item._id === product._id ? data.product : item
+      )));
+      setNotice('Product status updated.');
+    } catch (requestError) {
+      setError(requestError.message || 'Product status could not be updated.');
+    } finally {
+      setBusyProduct('');
     }
   };
 
   return (
-    <div className="products-page">
-      <div className="products-header">
+    <main className="products-page">
+      <header className="products-header">
         <div>
+          <p className="products-eyebrow">ADMINISTRATION</p>
           <h1>Product Management</h1>
-          <p>Manage your African Collection products.</p>
+          <p>Manage your African Collection catalogue and inventory.</p>
         </div>
-        <button onClick={() => setShowForm(!showForm)}>
-          + Add Product
+        <button
+          className="products-primary-button"
+          type="button"
+          onClick={() => {
+            if (showForm) resetForm();
+            else {
+              setForm(EMPTY_FORM);
+              setEditingId('');
+              setShowForm(true);
+            }
+          }}
+        >
+          {showForm ? 'Cancel' : '+ Add Product'}
         </button>
-      </div>
+      </header>
+      <nav className="products-page-nav" aria-label="Admin pages">
+        <Link to="/admin/dashboard">Dashboard</Link>
+        <Link to="/admin/products" aria-current="page">Products</Link>
+        <Link to="/admin/customers">Customers</Link>
+      </nav>
+
+      {notice && <p className="products-notice" role="status">{notice}</p>}
+      {error && <p className="product-error" role="alert">{error}</p>}
 
       {showForm && (
         <form className="product-form" onSubmit={handleSubmit}>
-          <h2>Add New Product</h2>
-          <input name="title" placeholder="Product name" value={form.title} onChange={handleChange} required />
-          <textarea name="description" placeholder="Product description" value={form.description} onChange={handleChange} />
-          <input name="price" type="number" min="0" step="0.01" placeholder="Price in KES" value={form.price} onChange={handleChange} required />
-          <select name="category" value={form.category} onChange={handleChange}>
-            <option value="clothing">Clothing</option>
-            <option value="shoes">Shoes</option>
-            <option value="accessories">Accessories</option>
-          </select>
-          <input name="stock" type="number" min="0" placeholder="Available stock" value={form.stock} onChange={handleChange} />
-          <input name="images" placeholder="Product image URL (optional)" value={form.images[0] || ""} onChange={(e) => setForm({ ...form, images: e.target.value ? [e.target.value] : [] })} />
-          <button type="submit">Save Product</button>
-          <button type="button" onClick={() => setShowForm(false)}>Cancel</button>
+          <h2>{editingId ? 'Edit Product' : 'Add New Product'}</h2>
+          <div className="product-form-grid">
+            <label>
+              Product name
+              <input name="title" value={form.title} onChange={handleChange} required maxLength="120" />
+            </label>
+            <label>
+              Category
+              <select name="category" value={form.category} onChange={handleChange} required>
+                {PRODUCT_CATEGORIES.map((category) => (
+                  <option key={category.value} value={category.value}>{category.label}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Price (KES)
+              <input name="price" type="number" min="1" step="1" value={form.price} onChange={handleChange} required />
+            </label>
+            <label>
+              Available stock
+              <input name="stock" type="number" min="0" step="1" value={form.stock} onChange={handleChange} required />
+            </label>
+            <label className="product-form-wide">
+              Image URL (optional)
+              <input
+                type="url"
+                value={form.images[0] || ''}
+                onChange={(event) => setForm((current) => ({
+                  ...current,
+                  images: event.target.value ? [event.target.value] : [],
+                }))}
+                placeholder="https://..."
+              />
+            </label>
+            <label className="product-form-wide">
+              Description
+              <textarea name="description" rows="3" value={form.description} onChange={handleChange} maxLength="2000" />
+            </label>
+          </div>
+          <div className="product-form-actions">
+            <button type="button" className="products-secondary-button" onClick={resetForm} disabled={saving}>Cancel</button>
+            <button type="submit" className="products-primary-button" disabled={saving}>
+              {saving ? 'Saving...' : editingId ? 'Save Changes' : 'Save Product'}
+            </button>
+          </div>
         </form>
       )}
 
-      {error && <p className="product-error">{error}</p>}
-
-      {loading ? (
-        <p>Loading products...</p>
-      ) : products.length === 0 ? (
-        <p>No products found. Add your first product.</p>
-      ) : (
-        <div className="products-table-wrap">
-          <table className="products-table">
-            <thead>
-              <tr>
-                <th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Status</th><th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {products.map((product) => (
-                <tr key={product._id}>
-                  <td>{product.title}</td>
-                  <td>{product.category}</td>
-                  <td>KES {product.price}</td>
-                  <td>{product.stock}</td>
-                  <td>{product.status}</td>
-                  <td><button onClick={() => handleDelete(product._id)}>Delete</button></td>
-                </tr>
+      <section className="products-panel">
+        <div className="products-toolbar">
+          <div>
+            <h2>All Products</h2>
+            <p>{filteredProducts.length} of {products.length} products</p>
+          </div>
+          <div className="products-filters">
+            <input
+              type="search"
+              aria-label="Search products"
+              placeholder="Search products..."
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <select aria-label="Filter by product status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="all">All statuses</option>
+              {PRODUCT_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+            </select>
+            <select
+              aria-label="Filter by product category"
+              value={categoryFilter}
+              onChange={(event) => setCategoryFilter(event.target.value)}
+            >
+              <option value="all">All categories</option>
+              {PRODUCT_CATEGORIES.map((category) => (
+                <option key={category.value} value={category.value}>{category.label}</option>
               ))}
-            </tbody>
-          </table>
+            </select>
+            <button
+              type="button"
+              className="products-secondary-button"
+              onClick={() => {
+                setLoading(true);
+                setError('');
+                fetchProducts();
+              }}
+              disabled={loading}
+            >
+              {loading ? 'Refreshing...' : 'Refresh'}
+            </button>
+          </div>
         </div>
-      )}
-    </div>
+
+        {loading ? (
+          <p className="products-empty">Loading products...</p>
+        ) : filteredProducts.length === 0 ? (
+          <p className="products-empty">{products.length ? 'No products match these filters.' : 'No products found. Add your first product.'}</p>
+        ) : (
+          <div className="products-table-wrap">
+            <table className="products-table">
+              <thead>
+                <tr><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr>
+              </thead>
+              <tbody>
+                {filteredProducts.map((product) => (
+                  <tr key={product._id}>
+                    <td className="product-cell">
+                      {product.images?.[0] && <img src={product.images[0]} alt="" />}
+                      <span>{product.title || product.name}</span>
+                    </td>
+                    <td className="category-cell">{product.category || '—'}</td>
+                    <td>KES {Number(product.price || 0).toLocaleString('en-KE')}</td>
+                    <td>{product.stock ?? 0}</td>
+                    <td>
+                      <select
+                        className={`product-status status-${product.status || 'inactive'}`}
+                        value={PRODUCT_STATUSES.includes(product.status) ? product.status : 'inactive'}
+                        onChange={(event) => changeStatus(product, event.target.value)}
+                        disabled={busyProduct === product._id}
+                        aria-label={`Status for ${product.title || product.name}`}
+                      >
+                        {PRODUCT_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+                      </select>
+                    </td>
+                    <td className="product-actions">
+                      <button type="button" className="edit-product-button" onClick={() => startEditing(product)}>Edit</button>
+                      <button
+                        type="button"
+                        className="delete-product-button"
+                        onClick={() => handleDelete(product)}
+                        disabled={busyProduct === product._id}
+                      >
+                        {busyProduct === product._id ? 'Working...' : 'Delete'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </main>
   );
 }
-
-export default Products;

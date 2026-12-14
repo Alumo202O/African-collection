@@ -130,6 +130,8 @@ export default function Register() {
                   <option value="clothing">Clothing</option>
                   <option value="shoes">Shoes</option>
                   <option value="accessories">Accessories</option>
+                  <option value="electronics">Electronics</option>
+                  <option value="handbags-wallets">Handbags and Wallets</option>
                   <option value="mixed">Mixed</option>
                 </select>
                 <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: '#6B7280' }}>

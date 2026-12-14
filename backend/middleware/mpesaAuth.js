@@ -1,29 +1,30 @@
-const axios = require('axios');
-require('dotenv').config();
+const getApiBaseUrl = () =>
+  (process.env.MPESA_API_BASE_URL || 'https://sandbox.safaricom.co.ke').replace(/\/+$/, '');
 
 const generateToken = async (req, res, next) => {
-    const consumerKey = process.env.MPESA_CONSUMER_KEY;
-    const consumerSecret = process.env.MPESA_CONSUMER_SECRET;
-    
-    // Create base64 encoded string from key and secret
+  const consumerKey = process.env.MPESA_CONSUMER_KEY;
+  const consumerSecret = process.env.MPESA_CONSUMER_SECRET;
+  if (!consumerKey || !consumerSecret) {
+    return res.status(503).json({ message: 'M-Pesa credentials are not configured on the server.' });
+  }
+
+  try {
     const auth = Buffer.from(`${consumerKey}:${consumerSecret}`).toString('base64');
-    
-    try {
-        const response = await axios.get(
-            'https://sandbox.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials',
-            {
-                headers: {
-                    Authorization: `Basic ${auth}`,
-                },
-            }
-        );
-        // Attach token to the request object
-        req.mpesaToken = response.data.access_token;
-        next();
-    } catch (error) {
-        console.error("Token error:", error.response?.data || error.message);
-        res.status(500).json({ error: 'Failed to generate M-Pesa token' });
+    const response = await fetch(`${getApiBaseUrl()}/oauth/v1/generate?grant_type=client_credentials`, {
+      headers: { Authorization: `Basic ${auth}` },
+    });
+    const data = await response.json();
+    if (!response.ok || !data.access_token) {
+      console.error('M-Pesa token request failed:', data);
+      return res.status(502).json({ message: 'Could not authenticate with M-Pesa.' });
     }
+
+    req.mpesaToken = data.access_token;
+    return next();
+  } catch (error) {
+    console.error('M-Pesa token request failed:', error.message);
+    return res.status(502).json({ message: 'Could not connect to M-Pesa.' });
+  }
 };
 
-module.exports = { generateToken };
+module.exports = { generateToken, getApiBaseUrl };

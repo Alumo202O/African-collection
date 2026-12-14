@@ -4,7 +4,7 @@
    Express + MongoDB + Passport (Google only)
    ========================================================= */
 
-require('dotenv').config();
+require('dotenv').config({ path: require('path').join(__dirname, '.env') });
 
 const express = require('express');
 const mongoose = require('mongoose');
@@ -17,7 +17,11 @@ const GoogleStrategy = require('passport-google-oauth20').Strategy;
 
 const User = require('./models/User');
 const authRoutes = require('./routes/authRoutes');
+const customerRoutes = require('./routes/customerRoutes');
 const productRoutes = require('./routes/productRoutes');
+const mpesaRoutes = require('./routes/mpesaRoutes');
+const adminRoutes = require('./routes/adminRoutes');
+const aiRoutes = require('./routes/aiRoutes');
 
 const app = express();
 
@@ -28,6 +32,7 @@ const BACKEND_URL = process.env.BACKEND_URL || `http://localhost:${PORT}`;
 
 if (process.env.NODE_ENV === 'production') {
   const secret = process.env.JWT_SECRET;
+
   if (!secret || secret === 'supersecretkey' || secret.length < 32) {
     console.error('[FATAL] JWT_SECRET must be set to a strong, unique value (>= 32 chars) in production.');
     process.exit(1);
@@ -37,8 +42,26 @@ if (process.env.NODE_ENV === 'production') {
 app.set('trust proxy', 1);
 
 /* ── Middleware ── */
+
+/* ── CORS CONFIGURATION ── */
+const allowedOrigins = [
+  FRONTEND_URL,
+  'http://localhost:5173',
+  'http://localhost:5174',
+];
+
 app.use(cors({
-  origin: [FRONTEND_URL, 'http://localhost:5173'].filter(Boolean),
+  origin: function (origin, callback) {
+
+    // Allow requests without an Origin header
+    if (!origin || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    return callback(
+      new Error(`CORS blocked origin: ${origin}`)
+    );
+  },
   credentials: true,
 }));
 
@@ -79,6 +102,7 @@ passport.use(new GoogleStrategy(
 
       // 1) Existing Google account
       let existing = await User.findOne({ googleId: profile.id });
+
       if (existing) return done(null, existing);
 
       // 2) Email exists as a password account → link the Google ID
@@ -138,7 +162,11 @@ passport.deserializeUser(async (id, done) => {
 
 /* ── Auth + Product routes ── */
 app.use('/api/auth', authRoutes);
+app.use('/api/customer', customerRoutes);
+app.use('/api/admin', adminRoutes);
 app.use('/api', productRoutes);
+app.use('/api/mpesa', mpesaRoutes);
+app.use('/api/ai', aiRoutes);
 
 /* =========================================================
    GOOGLE ROUTES

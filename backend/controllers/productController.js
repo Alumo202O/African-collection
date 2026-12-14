@@ -6,7 +6,7 @@ exports.listProducts = async (req, res) => {
   try {
     const { category, q, limit = 60 } = req.query;
     const filter = { status: 'active' };
-    if (category && ['clothing', 'shoes', 'accessories'].includes(category)) {
+    if (category && ['clothing', 'shoes', 'accessories', 'electronics', 'handbags-wallets'].includes(category)) {
       filter.category = category;
     }
     if (q) filter.$text = { $search: String(q) };
@@ -53,23 +53,32 @@ exports.createProduct = async (req, res) => {
 
     const { title, description, price, category, images, stock } = req.body;
 
-    if (!title || price == null || !category) {
+    const numericPrice = Number(price);
+    const numericStock = stock === '' || stock == null ? 0 : Number(stock);
+    if (!String(title || '').trim() || price == null || !category) {
       return res.status(400).json({ message: 'Title, price and category are required.' });
     }
-    if (!['clothing', 'shoes', 'accessories'].includes(category)) {
+    if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
+      return res.status(400).json({ message: 'Price must be greater than zero.' });
+    }
+    if (!Number.isInteger(numericStock) || numericStock < 0) {
+      return res.status(400).json({ message: 'Stock must be a non-negative whole number.' });
+    }
+    if (!['clothing', 'shoes', 'accessories', 'electronics', 'handbags-wallets'].includes(category)) {
       return res.status(400).json({ message: 'Invalid category.' });
     }
 
     const product = await Product.create({
+      name: String(title).trim(),
       title: String(title).trim(),
       description: String(description || '').trim(),
-      price: Number(price),
+      price: numericPrice,
       category,
       images: Array.isArray(images) ? images.filter((u) => typeof u === 'string').slice(0, 8) : [],
-      stock: Number(stock) || 0,
+      stock: numericStock,
       vendor: req.user._id,
       vendorName: req.user.storeName || req.user.name || 'African Collection Vendor',
-      status: Number(stock) > 0 ? 'active' : 'out-of-stock',
+      status: Number(stock) > 0 ? 'active' : 'inactive',
     });
 
     res.status(201).json({ message: 'Product created', product });
@@ -89,13 +98,32 @@ exports.updateProduct = async (req, res) => {
       return res.status(403).json({ message: 'Not authorized to edit this product.' });
     }
 
-    const allowed = ['title', 'description', 'price', 'category', 'images', 'stock'];
+    const allowed = ['description', 'price', 'category', 'images', 'stock'];
+    if (req.body.price !== undefined && (!Number.isFinite(Number(req.body.price)) || Number(req.body.price) <= 0)) {
+      return res.status(400).json({ message: 'Price must be greater than zero.' });
+    }
+    if ((req.body.title !== undefined || req.body.name !== undefined)
+      && !String(req.body.title ?? req.body.name).trim()) {
+      return res.status(400).json({ message: 'Product name is required.' });
+    }
+    if (req.body.stock !== undefined && (!Number.isInteger(Number(req.body.stock)) || Number(req.body.stock) < 0)) {
+      return res.status(400).json({ message: 'Stock must be a non-negative whole number.' });
+    }
+    if (req.body.category !== undefined && !['clothing', 'shoes', 'accessories', 'electronics', 'handbags-wallets'].includes(req.body.category)) {
+      return res.status(400).json({ message: 'Invalid category.' });
+    }
     allowed.forEach((key) => {
       if (req.body[key] !== undefined) product[key] = req.body[key];
     });
+    if (req.body.title !== undefined || req.body.name !== undefined) {
+      product.name = String(req.body.title ?? req.body.name).trim();
+      product.title = product.name;
+    }
 
     // Auto-derive status from stock unless admin overrides
     if (req.user.role !== 'admin') {
+      product.status = product.stock > 0 ? 'active' : 'inactive';
+    } else if (!['draft', 'suspended'].includes(product.status)) {
       product.status = product.stock > 0 ? 'active' : 'out-of-stock';
     }
 
@@ -138,16 +166,17 @@ exports.adminListProducts = async (req, res) => {
 exports.adminSetProductStatus = async (req, res) => {
   try {
     const { status } = req.body;
-    const allowed = ['active', 'draft', 'out-of-stock', 'suspended'];
+    const allowed = ['active', 'inactive', 'draft', 'out-of-stock', 'suspended'];
     if (!allowed.includes(status)) {
       return res.status(400).json({ message: 'Invalid status.' });
     }
-    const product = await Product.findByIdAndUpdate(
-      req.params.id,
-      { status },
-      { new: true }
-    );
+    const product = await Product.findById(req.params.id);
     if (!product) return res.status(404).json({ message: 'Product not found' });
+    if (status === 'active' && product.stock <= 0) {
+      return res.status(400).json({ message: 'Add stock before activating this product.' });
+    }
+    product.status = status;
+    await product.save();
     res.json({ message: 'Product status updated', product });
   } catch (error) {
     console.error('adminSetProductStatus error:', error);

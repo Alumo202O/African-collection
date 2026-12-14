@@ -1,6 +1,15 @@
 // models/User.js
 const mongoose = require('mongoose');
 
+const addressSchema = new mongoose.Schema({
+  fullName: { type: String, required: true, trim: true, maxlength: 100 },
+  phone: { type: String, required: true, trim: true, maxlength: 20 },
+  addressLine: { type: String, required: true, trim: true, maxlength: 180 },
+  city: { type: String, required: true, trim: true, maxlength: 80 },
+  county: { type: String, required: true, trim: true, maxlength: 80 },
+  isDefault: { type: Boolean, default: false },
+}, { timestamps: true });
+
 const userSchema = new mongoose.Schema(
   {
     email: {
@@ -19,6 +28,8 @@ const userSchema = new mongoose.Schema(
     name: { type: String, default: 'New User', trim: true },
     avatar: { type: String, default: '' },
     phone: { type: String, default: '' },
+    mpesaPhone: { type: String, default: '' },
+    addresses: { type: [addressSchema], default: [] },
 
     // RBAC — three roles, least privilege default
     role: {
@@ -35,7 +46,7 @@ const userSchema = new mongoose.Schema(
     storeDescription: { type: String, default: '', trim: true },
     storeCategory: {
       type: String,
-      enum: ['clothing', 'shoes', 'accessories', 'mixed', ''],
+      enum: ['clothing', 'shoes', 'accessories', 'electronics', 'handbags-wallets', 'mixed', ''],
       default: '',
     },
     vendorStatus: {

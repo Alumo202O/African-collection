@@ -12,6 +12,7 @@ import AdminCustomers from './pages/admin/Customers';
 
 import VendorDashboard from './pages/vendor/Dashboard';
 import CustomerDashboard from './pages/customer/Dashboard';
+import CustomerCategories from './pages/customer/Categories';
 
 import ProtectedRoute from './components/ProtectedRoute';
 
@@ -79,6 +80,7 @@ function App() {
         {/* Customer Routes */}
         <Route element={<ProtectedRoute allowedRoles={['customer', 'vendor', 'admin']} />}>
           <Route path="/customer/dashboard" element={<CustomerDashboard />} />
+          <Route path="/customer/categories" element={<CustomerCategories />} />
         </Route>
 
         {/* Legacy Routes */}
