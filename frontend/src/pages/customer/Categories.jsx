@@ -240,7 +240,9 @@ export default function Categories() {
             <Link to="/">Home</Link> <span>›</span> Categories
           </div>
         </div>
-        <div className="hero-decoration">✳</div>
+        <div className="hero-decoration">
+          <img src="/fashion-icon.png" alt="Sustainable fashion" />
+        </div>
       </section>
 
       {/* MAIN CONTENT */}

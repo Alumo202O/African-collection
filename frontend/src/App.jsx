@@ -5,6 +5,8 @@ import Login from './Auth/Login';
 import Register from './Auth/Register';
 import OtpVerification from './Auth/OtpVerification';
 import OAuthCallback from './Auth/OAuthCallback';
+import Landing from './pages/Landing';
+import About from './pages/About';
 
 import AdminDashboard from './pages/admin/Dashboard';
 import AdminProducts from './pages/admin/Products';
@@ -56,7 +58,8 @@ function App() {
     <Router>
       <Routes>
 
-        <Route path="/" element={<Navigate to="/login" replace />} />
+        <Route path="/" element={<Landing />} />
+        <Route path="/about" element={<About />} />
 
         {/* Authentication */}
         <Route path="/login" element={<Login />} />

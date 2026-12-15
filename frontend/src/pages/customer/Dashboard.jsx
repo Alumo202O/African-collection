@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import {
   IconGlobe, IconCart, IconHeart, IconPackage, IconSearch, IconLogout,
@@ -108,6 +108,7 @@ export default function CustomerDashboard() {
     { role: 'assistant', content: 'Hi! I can help you find products, compare prices, or understand checkout.' },
   ]);
   const [chatLoading, setChatLoading] = useState(false);
+  const featuredTrackRef = useRef(null);
 
   useEffect(() => {
     if (!mobileNavOpen) return undefined;
@@ -293,6 +294,26 @@ export default function CustomerDashboard() {
     return matching;
   }, [category, products, query, sortOption]);
 
+  useEffect(() => {
+    if (activeSection !== 'dashboard' || loading || matchingProducts.length < 2) return undefined;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
+
+    const timer = window.setInterval(() => {
+      const track = featuredTrackRef.current;
+      if (!track || track.matches(':hover') || track.contains(document.activeElement) || document.hidden) return;
+
+      const firstCard = track.firstElementChild;
+      if (!firstCard) return;
+
+      const gap = Number.parseFloat(window.getComputedStyle(track).gap) || 0;
+      const step = firstCard.getBoundingClientRect().width + gap;
+      const atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - step / 2;
+      track.scrollTo({ left: atEnd ? 0 : track.scrollLeft + step, behavior: 'smooth' });
+    }, 2800);
+
+    return () => window.clearInterval(timer);
+  }, [activeSection, loading, matchingProducts.length]);
+
   const wishlistProducts = useMemo(
     () => products.filter((product) => wishlist.includes(String(getProductId(product)))),
     [products, wishlist],
@@ -321,6 +342,18 @@ export default function CustomerDashboard() {
     const nextCart = addToCart(product);
     setCart(nextCart);
     setNotice(`${getProductName(product)} added to your cart.`);
+  };
+
+  const scrollFeatured = (direction) => {
+    const track = featuredTrackRef.current;
+    const firstCard = track?.firstElementChild;
+    if (!track || !firstCard) return;
+
+    const gap = Number.parseFloat(window.getComputedStyle(track).gap) || 0;
+    track.scrollBy({
+      left: direction * (firstCard.getBoundingClientRect().width + gap),
+      behavior: 'smooth',
+    });
   };
 
   const startCheckout = (items, clearCartOnSuccess = false) => {
@@ -581,8 +614,11 @@ export default function CustomerDashboard() {
     }
   };
 
-  const productCards = (items) => (
-    <div className="customer-product-grid">
+  const productCards = (items, className = '') => (
+    <div
+      ref={className ? featuredTrackRef : undefined}
+      className={`customer-product-grid${className ? ` ${className}` : ''}`}
+    >
       {items.map((product) => {
         const id = String(getProductId(product));
         const image = getProductImage(product);
@@ -1011,6 +1047,26 @@ export default function CustomerDashboard() {
                 Start Shopping <span aria-hidden="true">→</span>
               </button>
             </div>
+            {products.length > 0 && (
+              <div className="hero-product-window" aria-label="Featured product images">
+                <div className="hero-product-track">
+                  {[0, 1].map((copy) => (
+                    <div className="hero-product-group" key={copy} aria-hidden={copy === 1}>
+                      {products.slice(0, 6).map((product) => (
+                        <img
+                          key={String(getProductId(product))}
+                          src={getProductImage(product)}
+                          alt={copy === 0 ? getProductName(product) : ''}
+                          loading="lazy"
+                          draggable="false"
+                          onError={(event) => { event.currentTarget.src = DEFAULT_PRODUCT_IMAGE; }}
+                        />
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
         )}
 
@@ -1046,13 +1102,33 @@ export default function CustomerDashboard() {
             ))}
           </div>
         </section>
-        <section className="customer-panel products-panel" id="products">
+        <section className={`customer-panel products-panel${isShop ? '' : ' featured-products-panel'}`} id="products">
           <div className="panel-heading">
             <div>
-              <h2>{isShop ? 'Shop Products' : 'Explore Our Collection'}</h2>
+              <h2>{isShop ? 'Shop Products' : 'Top deals & Featured'}</h2>
               <p>Find something special for yourself.</p>
             </div>
-            <span className="product-count">{matchingProducts.length} products</span>
+            <div className="featured-heading-actions">
+              <span className="product-count">{matchingProducts.length} products</span>
+              {!isShop && (
+                <div className="featured-carousel-controls" aria-label="Featured products carousel controls">
+                  <button
+                    type="button"
+                    aria-label="Scroll featured products left"
+                    onClick={() => scrollFeatured(-1)}
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Scroll featured products right"
+                    onClick={() => scrollFeatured(1)}
+                  >
+                    ›
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
           <div className="product-filters">
             <label className="dashboard-search">
@@ -1078,7 +1154,9 @@ export default function CustomerDashboard() {
           ) : error ? (
             <p className="inline-error" role="alert">{error}</p>
           ) : displayedProducts.length ? (
-            productCards(displayedProducts)
+            isShop
+              ? productCards(displayedProducts)
+              : productCards(displayedProducts, 'featured-product-track')
           ) : (
             <p className="inline-empty">No products match your search yet.</p>
           )}
