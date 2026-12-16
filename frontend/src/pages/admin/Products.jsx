@@ -17,6 +17,7 @@ const PRODUCT_CATEGORIES = [
   { value: 'clothing', label: 'Clothing' },
   { value: 'shoes', label: 'Shoes' },
   { value: 'accessories', label: 'Accessories' },
+  { value: 'watches', label: 'Watches' },
   { value: 'electronics', label: 'Electronics' },
   { value: 'handbags-wallets', label: 'Handbags and Wallets' },
 ];

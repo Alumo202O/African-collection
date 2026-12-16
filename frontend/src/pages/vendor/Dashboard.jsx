@@ -221,7 +221,7 @@ const VendorDashboard = () => {
                 <div>▣</div>
                 <h3>Your products will appear here</h3>
                 <p>
-                  Start adding clothing, shoes and accessories
+                  Start adding fashion, shoes, watches and accessories
                   to your store.
                 </p>
                 <button

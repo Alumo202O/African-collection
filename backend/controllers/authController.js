@@ -87,7 +87,7 @@ exports.registerUser = async (req, res) => {
 
     if (requestedRole === 'vendor') {
       doc.storeName = storeName || '';
-      doc.storeCategory = ['clothing', 'shoes', 'accessories', 'electronics', 'handbags-wallets', 'mixed'].includes(storeCategory)
+      doc.storeCategory = ['clothing', 'shoes', 'accessories', 'watches', 'electronics', 'handbags-wallets', 'mixed'].includes(storeCategory)
         ? storeCategory
         : '';
       doc.vendorStatus = 'pending';

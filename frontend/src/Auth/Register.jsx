@@ -130,6 +130,7 @@ export default function Register() {
                   <option value="clothing">Clothing</option>
                   <option value="shoes">Shoes</option>
                   <option value="accessories">Accessories</option>
+                  <option value="watches">Watches</option>
                   <option value="electronics">Electronics</option>
                   <option value="handbags-wallets">Handbags and Wallets</option>
                   <option value="mixed">Mixed</option>

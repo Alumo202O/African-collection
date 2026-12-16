@@ -167,6 +167,7 @@ const categoryColors = {
   clothing: "#763be4",
   shoes: "#ffab18",
   accessories: "#43c98b",
+  watches: "#8b5e3c",
   electronics: "#3182ce",
   "handbags-wallets": "#b7791f",
   uncategorized: "#94a3b8",

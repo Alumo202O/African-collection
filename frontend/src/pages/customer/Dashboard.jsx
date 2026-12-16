@@ -3,6 +3,7 @@ import { useNavigate, useOutletContext } from 'react-router-dom';
 import {
   IconGlobe, IconCart, IconHeart, IconPackage, IconSearch, IconLogout,
   IconUser, IconSettings, IconBell, IconPlus, IconX, IconCheck, IconClock,
+  IconMonitor, IconShirt, IconWatch,
 } from '../../icons/Icons';
 import { addToCart, readCart, readWishlist, writeCart, writeWishlist } from './customerStorage';
 import PaymentReceipt from '../../components/PaymentReceipt';
@@ -1083,11 +1084,12 @@ export default function CustomerDashboard() {
           <div className="top-categories-grid">
             {[
               { value: 'all', label: 'All Products', icon: <IconPackage size={25} /> },
-              { value: 'electronics', label: 'Electronics', icon: <IconSettings size={25} /> },
+              { value: 'electronics', label: 'Electronics', icon: <IconMonitor size={25} /> },
               { value: 'handbags-wallets', label: 'Handbags and Wallets', icon: <IconPackage size={25} /> },
-              { value: 'clothing', label: 'Fashion', icon: <IconGlobe size={25} /> },
+              { value: 'clothing', label: 'Fashion', icon: <IconShirt size={25} /> },
               { value: 'shoes', label: 'Shoes', icon: <IconCart size={25} /> },
               { value: 'accessories', label: 'Accessories', icon: <IconHeart size={25} /> },
+              { value: 'watches', label: 'Watches', icon: <IconWatch size={25} /> },
             ].map((item) => (
               <button
                 type="button"
@@ -1310,6 +1312,7 @@ export default function CustomerDashboard() {
               <button type="button" onClick={() => { setCategory('clothing'); selectSection('shop'); }}>Fashion</button>
               <button type="button" onClick={() => { setCategory('shoes'); selectSection('shop'); }}>Shoes</button>
               <button type="button" onClick={() => { setCategory('accessories'); selectSection('shop'); }}>Accessories</button>
+              <button type="button" onClick={() => { setCategory('watches'); selectSection('shop'); }}>Watches</button>
             </nav>
             <nav className="customer-footer-links" aria-label="Customer help">
               <strong>Customer Care</strong>

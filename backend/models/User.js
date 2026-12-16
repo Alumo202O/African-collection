@@ -46,7 +46,7 @@ const userSchema = new mongoose.Schema(
     storeDescription: { type: String, default: '', trim: true },
     storeCategory: {
       type: String,
-      enum: ['clothing', 'shoes', 'accessories', 'electronics', 'handbags-wallets', 'mixed', ''],
+      enum: ['clothing', 'shoes', 'accessories', 'watches', 'electronics', 'handbags-wallets', 'mixed', ''],
       default: '',
     },
     vendorStatus: {

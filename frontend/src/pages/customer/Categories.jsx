@@ -103,6 +103,7 @@ const categories = [
   { name: "Sunglasses", value: "accessories" },
   { name: "Electronics", value: "electronics" },
   { name: "Shoes", value: "shoes" },
+  { name: "Watches", value: "watches" },
 ];
 
 const brands = ["Nike", "Louis Vuitton", "Denim", "Adidas", "Levi", "Lee", "Puma", "Gucci"];

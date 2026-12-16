@@ -5,9 +5,11 @@ import {
   IconCheck,
   IconGlobe,
   IconHeart,
+  IconMonitor,
   IconPackage,
-  IconShield,
+  IconShirt,
   IconStore,
+  IconWatch,
 } from '../icons/Icons';
 import './Landing.css';
 
@@ -18,11 +20,12 @@ const API_URL = (
 ).replace(/\/+$/, '');
 
 const collections = [
-  { name: 'Clothing', description: 'Everyday looks and standout pieces', icon: <IconGlobe size={22} /> },
+  { name: 'Fashion', description: 'Everyday looks and standout pieces', icon: <IconShirt size={22} /> },
   { name: 'Shoes', description: 'Find your next favorite pair', icon: <IconCart size={22} /> },
   { name: 'Accessories', description: 'The details that make it yours', icon: <IconHeart size={22} /> },
   { name: 'Handbags & wallets', description: 'Carry your essentials in style', icon: <IconPackage size={22} /> },
-  { name: 'Electronics', description: 'Useful tech for every day', icon: <IconShield size={22} /> },
+  { name: 'Electronics', description: 'Useful tech for every day', icon: <IconMonitor size={22} /> },
+  { name: 'Watches', description: 'Timepieces for every occasion', icon: <IconWatch size={22} /> },
 ];
 
 function getProductName(product) {
@@ -222,7 +225,7 @@ export default function Landing() {
           <article>
             <span className="landing-step-number">02</span>
             <h3>Explore and save</h3>
-            <p>Search products across clothing, shoes, accessories, bags, and electronics.</p>
+            <p>Search products across fashion, shoes, watches, accessories, bags, and electronics.</p>
           </article>
           <article>
             <span className="landing-step-number">03</span>

@@ -15,7 +15,7 @@ const marketplaceFeatures = [
     icon: <IconHeart size={22} />,
     title: 'For shoppers',
     description: 'Browse active products, search by category, save favorites, and keep the things you like in your wishlist or cart.',
-    detail: 'Clothing · Shoes · Accessories · Bags · Electronics',
+    detail: 'Fashion · Shoes · Watches · Accessories · Bags · Electronics',
   },
   {
     icon: <IconStore size={22} />,
@@ -57,7 +57,7 @@ export default function About() {
         <h1>Discover more. Shop local. Grow your collection.</h1>
         <p>
           African Collection brings customers and vendors together in one online
-          marketplace for fashion, accessories, shoes, electronics, and more.
+          marketplace for fashion, accessories, shoes, watches, electronics, and more.
         </p>
         <div className="about-hero-actions">
           <Link className="landing-button" to="/register">Join African Collection <span aria-hidden="true">→</span></Link>

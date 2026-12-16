@@ -1,13 +1,20 @@
 // controllers/productController.js
 const Product = require('../models/Product');
+const PRODUCT_CATEGORIES = ['clothing', 'shoes', 'accessories', 'watches', 'electronics', 'handbags-wallets'];
+
+function normalizeCategory(value) {
+  const category = String(value || '').trim().toLowerCase();
+  return category === 'watch' ? 'watches' : category;
+}
 
 // ── Public / Customer ─────────────────────────────────────
 exports.listProducts = async (req, res) => {
   try {
     const { category, q, limit = 60 } = req.query;
     const filter = { status: 'active' };
-    if (category && ['clothing', 'shoes', 'accessories', 'electronics', 'handbags-wallets'].includes(category)) {
-      filter.category = category;
+    const normalizedCategory = normalizeCategory(category);
+    if (PRODUCT_CATEGORIES.includes(normalizedCategory)) {
+      filter.category = normalizedCategory;
     }
     if (q) filter.$text = { $search: String(q) };
 
@@ -55,6 +62,7 @@ exports.createProduct = async (req, res) => {
 
     const numericPrice = Number(price);
     const numericStock = stock === '' || stock == null ? 0 : Number(stock);
+    const normalizedCategory = normalizeCategory(category);
     if (!String(title || '').trim() || price == null || !category) {
       return res.status(400).json({ message: 'Title, price and category are required.' });
     }
@@ -64,7 +72,7 @@ exports.createProduct = async (req, res) => {
     if (!Number.isInteger(numericStock) || numericStock < 0) {
       return res.status(400).json({ message: 'Stock must be a non-negative whole number.' });
     }
-    if (!['clothing', 'shoes', 'accessories', 'electronics', 'handbags-wallets'].includes(category)) {
+    if (!PRODUCT_CATEGORIES.includes(normalizedCategory)) {
       return res.status(400).json({ message: 'Invalid category.' });
     }
 
@@ -73,7 +81,7 @@ exports.createProduct = async (req, res) => {
       title: String(title).trim(),
       description: String(description || '').trim(),
       price: numericPrice,
-      category,
+      category: normalizedCategory,
       images: Array.isArray(images) ? images.filter((u) => typeof u === 'string').slice(0, 8) : [],
       stock: numericStock,
       vendor: req.user._id,
@@ -109,11 +117,15 @@ exports.updateProduct = async (req, res) => {
     if (req.body.stock !== undefined && (!Number.isInteger(Number(req.body.stock)) || Number(req.body.stock) < 0)) {
       return res.status(400).json({ message: 'Stock must be a non-negative whole number.' });
     }
-    if (req.body.category !== undefined && !['clothing', 'shoes', 'accessories', 'electronics', 'handbags-wallets'].includes(req.body.category)) {
+    const normalizedCategory = req.body.category === undefined
+      ? undefined
+      : normalizeCategory(req.body.category);
+    if (normalizedCategory !== undefined && !PRODUCT_CATEGORIES.includes(normalizedCategory)) {
       return res.status(400).json({ message: 'Invalid category.' });
     }
     allowed.forEach((key) => {
-      if (req.body[key] !== undefined) product[key] = req.body[key];
+      const value = key === 'category' ? normalizedCategory : req.body[key];
+      if (value !== undefined) product[key] = value;
     });
     if (req.body.title !== undefined || req.body.name !== undefined) {
       product.name = String(req.body.title ?? req.body.name).trim();
