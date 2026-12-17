@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { IconX } from '../../icons/Icons';
+import { BACKEND_URL } from '../../apiConfig';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
 const TOKEN_KEY = 'jwt_token';
 const DEFAULT_PRODUCT_IMAGE =
   'https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?auto=format&fit=crop&w=120&q=70';

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { BACKEND_URL } from '../../apiConfig';
 
-const API_URL = `${import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000'}/api`;
+const API_URL = `${BACKEND_URL}/api`;
 const cellStyle = {
   padding: '14px 16px',
   fontSize: '13px',

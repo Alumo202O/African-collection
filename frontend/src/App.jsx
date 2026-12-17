@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 
 import Login from './Auth/Login';
 import Register from './Auth/Register';
+import ForgotPassword from './Auth/ForgotPassword';
 import OtpVerification from './Auth/OtpVerification';
 import OAuthCallback from './Auth/OAuthCallback';
 import Landing from './pages/Landing';
@@ -64,6 +65,7 @@ function App() {
         {/* Authentication */}
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/otp-verification" element={<OtpVerification />} />
         <Route path="/oauth/callback" element={<OAuthCallback />} />
         <Route path="/unauthorized" element={<Unauthorized />} />

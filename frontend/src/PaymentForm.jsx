@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import axios from 'axios';
+import { BACKEND_URL } from './apiConfig';
 
 const PaymentForm = () => {
     // Use the sandbox test number by default
@@ -17,7 +18,7 @@ const PaymentForm = () => {
         }
         
         try {
-            const response = await axios.post('http://localhost:5000/api/mpesa/stkpush', {
+            const response = await axios.post(`${BACKEND_URL}/api/mpesa/stkpush`, {
                 phone: formattedPhone,
                 amount: amount
             });

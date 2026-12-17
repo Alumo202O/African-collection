@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
+import { BACKEND_URL } from '../apiConfig';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
 const PENDING_EMAIL_KEY = 'pending_otp_email';
 const TOKEN_KEY = 'jwt_token';
 const USER_KEY = 'user_data';

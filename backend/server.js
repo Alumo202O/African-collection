@@ -12,8 +12,10 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 
 const session = require('express-session');
+const MongoStore = require('connect-mongo').MongoStore;
 const passport = require('passport');
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
+const crypto = require('crypto');
 
 const User = require('./models/User');
 const authRoutes = require('./routes/authRoutes');
@@ -33,6 +35,7 @@ const BACKEND_URL = normalizeUrl(process.env.BACKEND_URL || `http://localhost:${
 const GOOGLE_CALLBACK_URL = normalizeUrl(
   process.env.GOOGLE_CALLBACK_URL || `${BACKEND_URL}/auth/google/callback`
 );
+const SECURE_COOKIES = process.env.NODE_ENV === 'production' || BACKEND_URL.startsWith('https://');
 
 if (process.env.NODE_ENV === 'production') {
   const secret = process.env.JWT_SECRET;
@@ -76,12 +79,17 @@ app.use(cookieParser());
 /* ── Session ── */
 app.use(session({
   secret: process.env.SESSION_SECRET || 'a_secure_random_string_change_this',
+  store: MongoStore.create({
+    mongoUrl: process.env.MONGO_URI,
+    collectionName: 'sessions',
+    ttl: 7 * 24 * 60 * 60,
+  }),
   resave: false,
   saveUninitialized: false,
   cookie: {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    secure: SECURE_COOKIES,
+    sameSite: SECURE_COOKIES ? 'none' : 'lax',
     maxAge: 1000 * 60 * 60 * 24 * 7,
   },
 }));
@@ -99,6 +107,7 @@ passport.use(new GoogleStrategy(
     clientID: process.env.GOOGLE_CLIENT_ID,
     clientSecret: process.env.GOOGLE_CLIENT_SECRET,
     callbackURL: GOOGLE_CALLBACK_URL,
+    state: true,
   },
   async (accessToken, refreshToken, profile, done) => {
     try {
@@ -181,32 +190,27 @@ app.get('/auth/google', passport.authenticate('google', {
   prompt: 'select_account',
 }));
 
+const completeGoogleSignIn = async (req, res, next) => {
+  try {
+    const user = req.user;
+    const code = crypto.randomBytes(32).toString('hex');
+    user.oauthCodeHash = crypto.createHash('sha256').update(code).digest('hex');
+    user.oauthCodeExpiresAt = Date.now() + 60 * 1000;
+    await user.save();
+
+    res.set('Cache-Control', 'no-store');
+    res.redirect(`${FRONTEND_URL}/oauth/callback#code=${code}`);
+  } catch (error) {
+    next(error);
+  }
+};
+
 app.get(
   '/auth/google/callback',
   passport.authenticate('google', {
     failureRedirect: `${FRONTEND_URL}/login?error=google`,
   }),
-  (req, res) => {
-
-    // After a successful Google sign-in, hand the JWT to the frontend
-    const jwt = require('jsonwebtoken');
-    const user = req.user;
-
-    const token = jwt.sign(
-      { id: user._id, role: user.role },
-      process.env.JWT_SECRET || 'supersecretkey',
-      { expiresIn: '1d' }
-    );
-
-    res.cookie('token', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-      maxAge: 24 * 60 * 60 * 1000,
-    });
-
-    res.redirect(`${FRONTEND_URL}/oauth/callback`);
-  }
+  completeGoogleSignIn
 );
 
 /* ── Session-based current user ── */

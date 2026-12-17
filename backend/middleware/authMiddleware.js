@@ -29,6 +29,13 @@ exports.protect = async (req, res, next) => {
       return res.status(401).json({ message: 'User belonging to this token no longer exists' });
     }
 
+    if (
+      currentUser.passwordChangedAt &&
+      decoded.iat < Math.floor(currentUser.passwordChangedAt.getTime() / 1000)
+    ) {
+      return res.status(401).json({ message: 'Please sign in again to continue.' });
+    }
+
     if (!currentUser.isActive) {
       return res.status(403).json({ message: 'Account is disabled' });
     }

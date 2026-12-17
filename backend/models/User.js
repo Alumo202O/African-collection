@@ -19,7 +19,7 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
     },
-    // Social-only accounts (Google) have no password.
+    // Social-only accounts can sign in without a password.
     password: { type: String, required: false, select: false },
 
     // Google identity
@@ -58,6 +58,12 @@ const userSchema = new mongoose.Schema(
     // Auth state
     otp: { type: String, default: null },
     otpExpiry: { type: Date, default: null },
+    passwordResetOtpHash: { type: String, default: null, select: false },
+    passwordResetOtpExpiresAt: { type: Date, default: null, select: false },
+    passwordResetOtpAttempts: { type: Number, default: 0, select: false },
+    passwordChangedAt: { type: Date, default: null },
+    oauthCodeHash: { type: String, default: null, select: false },
+    oauthCodeExpiresAt: { type: Date, default: null, select: false },
     isVerified: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },
   },

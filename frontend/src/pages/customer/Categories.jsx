@@ -3,11 +3,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { addToCart as saveCartProduct, readCart } from "./customerStorage";
 import PaymentModal from "./PaymentModal";
+import { BACKEND_URL } from "../../apiConfig";
 import "./Categories.css";
 import "./PaymentModal.css";
 
-const API_URL =
-  import.meta.env.VITE_BACKEND_URL || "http://localhost:5000";
+const API_URL = BACKEND_URL;
 
 const sampleProducts = [
   {

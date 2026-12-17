@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import PaymentReceipt from '../../components/PaymentReceipt';
+import { BACKEND_URL } from '../../apiConfig';
 import './AdminFinance.css';
 
-const API_URL = `${import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000'}/api`;
+const API_URL = `${BACKEND_URL}/api`;
 const PAGE_SIZE = 10;
 
 const localDateTimeValue = (value) => {

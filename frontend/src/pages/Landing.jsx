@@ -11,13 +11,10 @@ import {
   IconStore,
   IconWatch,
 } from '../icons/Icons';
+import { BACKEND_URL } from '../apiConfig';
 import './Landing.css';
 
-const API_URL = (
-  import.meta.env.VITE_API_URL
-  || import.meta.env.VITE_BACKEND_URL
-  || 'http://localhost:5000'
-).replace(/\/+$/, '');
+const API_URL = BACKEND_URL;
 
 const collections = [
   { name: 'Fashion', description: 'Everyday looks and standout pieces', icon: <IconShirt size={22} /> },

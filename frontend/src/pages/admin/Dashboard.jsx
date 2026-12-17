@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import AdminFinance from "./AdminFinance";
+import { BACKEND_URL } from "../../apiConfig";
 import "./Dashboard.css";
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || "http://localhost:5000";
 const API_URL = `${BACKEND_URL}/api`;
 const TOKEN_KEY = "jwt_token";
 

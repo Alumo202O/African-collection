@@ -2,11 +2,14 @@
 const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 
 const {
   registerUser,
   loginUser,
   verifyOTP,
+  requestPasswordReset,
+  resetPassword,
   getMe,
   updateVendorStatus,
 } = require('../controllers/authController');
@@ -68,6 +71,18 @@ const otpLimiter = rateLimit({
   message: 'Too many OTP attempts. Please try again later.',
 });
 
+const passwordResetRequestLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  message: 'Too many password reset requests. Please try again later.',
+});
+
+const passwordResetLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 10,
+  message: 'Too many password reset attempts. Please try again later.',
+});
+
 /* =========================================================
    PUBLIC ROUTES
    ========================================================= */
@@ -81,35 +96,54 @@ router.post('/login', loginLimiter, loginUser);
 // OTP verification → returns JWT + user
 router.post('/verify-otp', otpLimiter, verifyOTP);
 
+router.post('/forgot-password', passwordResetRequestLimiter, requestPasswordReset);
+router.post('/reset-password', passwordResetLimiter, resetPassword);
+
 /* =========================================================
    GOOGLE OAUTH TOKEN EXCHANGE
-   After Google redirects to the frontend `/oauth/callback` page,
-   that page calls this endpoint (session-authenticated by Passport)
-   to obtain a JWT for localStorage. Google accounts are always
-   resolved to `role: 'customer'` unless the account already exists.
+   The frontend exchanges the short-lived one-time code returned by
+   the Google callback for a JWT.
    ========================================================= */
-router.get('/google-token', (req, res) => {
-  if (!req.isAuthenticated || !req.isAuthenticated()) {
-    return res.status(401).json({ message: 'Not authenticated' });
+router.post('/google-token', async (req, res) => {
+  const code = req.body?.code;
+  if (typeof code !== 'string' || !/^[a-f0-9]{64}$/.test(code)) {
+    return res.status(400).json({ message: 'Invalid or expired Google sign-in code.' });
   }
-  const user = req.user;
-  const token = jwt.sign(
-    { id: user._id, role: user.role },
-    process.env.JWT_SECRET || 'supersecretkey',
-    { expiresIn: '1d' }
-  );
-  res.json({
-    token,
-    user: {
-      id: user._id,
-      email: user.email || '',
-      name: user.name || user.email?.split('@')[0] || 'User',
-      role: user.role,
-      avatar: user.avatar || '',
-      storeName: user.storeName || '',
-      vendorStatus: user.vendorStatus || 'none',
-    },
-  });
+
+  try {
+    const codeHash = crypto.createHash('sha256').update(code).digest('hex');
+    const user = await User.findOneAndUpdate(
+      { oauthCodeHash: codeHash, oauthCodeExpiresAt: { $gt: new Date() } },
+      { $unset: { oauthCodeHash: 1, oauthCodeExpiresAt: 1 } },
+      { new: true }
+    );
+
+    if (!user) {
+      return res.status(401).json({ message: 'Google sign-in code is invalid or expired.' });
+    }
+
+    const token = jwt.sign(
+      { id: user._id, role: user.role },
+      process.env.JWT_SECRET || 'supersecretkey',
+      { expiresIn: '1d' }
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      token,
+      user: {
+        id: user._id,
+        email: user.email || '',
+        name: user.name || user.email?.split('@')[0] || 'User',
+        role: user.role,
+        avatar: user.avatar || '',
+        storeName: user.storeName || '',
+        vendorStatus: user.vendorStatus || 'none',
+      },
+    });
+  } catch (error) {
+    console.error('Google token exchange failed:', error);
+    return res.status(500).json({ message: 'Could not complete Google sign-in.' });
+  }
 });
 
 /* =========================================================

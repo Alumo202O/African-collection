@@ -19,6 +19,15 @@ const safeCompare = (a, b) => {
   return crypto.timingSafeEqual(bufA, bufB);
 };
 
+const hashPasswordResetOTP = (email, otp) =>
+  crypto
+    .createHmac(
+      'sha256',
+      process.env.JWT_SECRET || process.env.SESSION_SECRET || 'development-only-reset-secret'
+    )
+    .update(`${email}:${otp}`)
+    .digest('hex');
+
 const signAuthToken = (user) =>
   jwt.sign(
     { id: user._id, role: user.role },
@@ -226,6 +235,116 @@ exports.verifyOTP = async (req, res) => {
   } catch (error) {
     console.error('Error in verify route:', error);
     return res.status(500).json({ error: 'Server error during verification' });
+  }
+};
+
+/* ─────────────────────────────────────────────────────────
+   Password reset
+   ───────────────────────────────────────────────────────── */
+exports.requestPasswordReset = async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').toLowerCase().trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ message: 'Enter a valid email address.' });
+    }
+
+    const user = await User.findOne({ email, isActive: true });
+    if (!user) {
+      return res.status(200).json({
+        message: 'If an account exists for that email, a password reset code has been sent.',
+      });
+    }
+
+    const otp = generateOTP();
+    user.passwordResetOtpHash = hashPasswordResetOTP(email, otp);
+    user.passwordResetOtpExpiresAt = Date.now() + 10 * 60 * 1000;
+    user.passwordResetOtpAttempts = 0;
+    await user.save();
+
+    try {
+      await sendOTPEmail(email, otp, { purpose: 'password-reset' });
+    } catch (error) {
+      user.passwordResetOtpHash = null;
+      user.passwordResetOtpExpiresAt = null;
+      user.passwordResetOtpAttempts = 0;
+      await user.save();
+      console.error('[Auth] Password reset email could not be sent:', error.message);
+      return res.status(503).json({
+        message: 'We could not send a password reset code. Please try again later.',
+      });
+    }
+
+    return res.status(200).json({
+      message: 'If an account exists for that email, a password reset code has been sent.',
+    });
+  } catch (error) {
+    console.error('Error requesting password reset:', error);
+    return res.status(500).json({ message: 'Could not process the password reset request.' });
+  }
+};
+
+exports.resetPassword = async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').toLowerCase().trim();
+    const { otp, password } = req.body || {};
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(String(otp || ''))) {
+      return res.status(400).json({ message: 'Invalid or expired reset code.' });
+    }
+    if (typeof password !== 'string' || password.length < 8) {
+      return res.status(400).json({ message: 'Password must be at least 8 characters.' });
+    }
+
+    const user = await User.findOne({ email }).select(
+      '+passwordResetOtpHash +passwordResetOtpExpiresAt +passwordResetOtpAttempts'
+    );
+    if (!user || !user.passwordResetOtpHash || !user.passwordResetOtpExpiresAt) {
+      return res.status(400).json({ message: 'Invalid or expired reset code.' });
+    }
+
+    if (user.passwordResetOtpExpiresAt.getTime() <= Date.now()) {
+      user.passwordResetOtpHash = null;
+      user.passwordResetOtpExpiresAt = null;
+      user.passwordResetOtpAttempts = 0;
+      await user.save();
+      return res.status(400).json({ message: 'Invalid or expired reset code.' });
+    }
+
+    if (user.passwordResetOtpAttempts >= 5) {
+      user.passwordResetOtpHash = null;
+      user.passwordResetOtpExpiresAt = null;
+      user.passwordResetOtpAttempts = 0;
+      await user.save();
+      return res.status(400).json({
+        message: 'Too many incorrect reset codes. Request a new code.',
+      });
+    }
+
+    const expectedHash = hashPasswordResetOTP(email, otp);
+    if (!safeCompare(user.passwordResetOtpHash, expectedHash)) {
+      user.passwordResetOtpAttempts += 1;
+      if (user.passwordResetOtpAttempts >= 5) {
+        user.passwordResetOtpHash = null;
+        user.passwordResetOtpExpiresAt = null;
+        user.passwordResetOtpAttempts = 0;
+      }
+      await user.save();
+      return res.status(400).json({ message: 'Invalid or expired reset code.' });
+    }
+
+    user.password = await bcrypt.hash(password, 10);
+    user.passwordChangedAt = new Date();
+    user.passwordResetOtpHash = null;
+    user.passwordResetOtpExpiresAt = null;
+    user.passwordResetOtpAttempts = 0;
+    user.otp = null;
+    user.otpExpiry = null;
+    await user.save();
+
+    return res.status(200).json({ message: 'Password reset successfully. You can now sign in.' });
+  } catch (error) {
+    console.error('Error resetting password:', error);
+    return res.status(500).json({ message: 'Could not reset the password.' });
   }
 };
 

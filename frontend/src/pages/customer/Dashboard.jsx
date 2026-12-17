@@ -8,10 +8,10 @@ import {
 import { addToCart, readCart, readWishlist, writeCart, writeWishlist } from './customerStorage';
 import PaymentReceipt from '../../components/PaymentReceipt';
 import PaymentModal from './PaymentModal';
+import { BACKEND_URL } from '../../apiConfig';
 import './Dashboard.css';
 import './PaymentModal.css';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
 const TOKEN_KEY = 'jwt_token';
 const USER_KEY = 'user_data';
 const DEFAULT_PRODUCT_IMAGE =

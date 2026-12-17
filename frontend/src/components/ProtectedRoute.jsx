@@ -1,8 +1,7 @@
 // src/components/ProtectedRoute.jsx
 import { useEffect, useMemo, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
+import { BACKEND_URL } from '../apiConfig';
 
 const TOKEN_KEY = 'jwt_token';
 const USER_KEY = 'user_data';
