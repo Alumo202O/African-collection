@@ -3,6 +3,9 @@ const nodemailer = require('nodemailer');
 
 let cachedTransporter = null;
 
+const getSmtpKey = () =>
+  String(process.env.SMTP_KEY || process.env.EMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
+
 const getTransporter = () => {
   if (cachedTransporter) return cachedTransporter;
 
@@ -10,7 +13,7 @@ const getTransporter = () => {
     service: 'gmail', // Gmail App Password flow — service preset handles host/port/TLS
     auth: {
       user: process.env.EMAIL_USER.trim(),
-      pass: process.env.EMAIL_APP_PASSWORD.replace(/\s+/g, ''),
+      pass: getSmtpKey(),
     },
     connectionTimeout: 8000,
     greetingTimeout: 8000,
@@ -41,9 +44,9 @@ const sendOTPEmail = async (to, otp) => {
   if (process.env.NODE_ENV === 'test') return { sent: false };
 
   const emailUser = String(process.env.EMAIL_USER || '').trim();
-  const appPassword = String(process.env.EMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
-  if (!emailUser || !appPassword) {
-    const error = new Error('EMAIL_USER and EMAIL_APP_PASSWORD must be configured.');
+  const smtpKey = getSmtpKey();
+  if (!emailUser || !smtpKey) {
+    const error = new Error('EMAIL_USER and SMTP_KEY must be configured.');
     console.error('[Email] OTP delivery is not configured:', error.message);
     throw error;
   }

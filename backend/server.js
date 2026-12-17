@@ -27,8 +27,12 @@ const app = express();
 
 /* ── Environment ── */
 const PORT = process.env.PORT || 5000;
-const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
-const BACKEND_URL = process.env.BACKEND_URL || `http://localhost:${PORT}`;
+const normalizeUrl = (url) => url.replace(/\/+$/, '');
+const FRONTEND_URL = normalizeUrl(process.env.FRONTEND_URL || 'http://localhost:5173');
+const BACKEND_URL = normalizeUrl(process.env.BACKEND_URL || `http://localhost:${PORT}`);
+const GOOGLE_CALLBACK_URL = normalizeUrl(
+  process.env.GOOGLE_CALLBACK_URL || `${BACKEND_URL}/auth/google/callback`
+);
 
 if (process.env.NODE_ENV === 'production') {
   const secret = process.env.JWT_SECRET;
@@ -94,7 +98,7 @@ passport.use(new GoogleStrategy(
   {
     clientID: process.env.GOOGLE_CLIENT_ID,
     clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-    callbackURL: `${BACKEND_URL}/auth/google/callback`,
+    callbackURL: GOOGLE_CALLBACK_URL,
   },
   async (accessToken, refreshToken, profile, done) => {
     try {
@@ -306,6 +310,6 @@ app.listen(PORT, () => {
 
   console.log(`[Server] African Collection API on port ${PORT}`);
   console.log(`[Server] Frontend:      ${FRONTEND_URL}`);
-  console.log(`[Server] Google callback: ${BACKEND_URL}/auth/google/callback`);
+  console.log(`[Server] Google callback: ${GOOGLE_CALLBACK_URL}`);
 
 });

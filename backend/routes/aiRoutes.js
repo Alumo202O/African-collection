@@ -4,8 +4,9 @@ const Product = require("../models/Product");
 
 const router = express.Router();
 
-const openai = process.env.OPENAI_API_KEY
-  ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
+const apiKey = process.env.API_KEY || process.env.OPENAI_API_KEY;
+const openai = apiKey
+  ? new OpenAI({ apiKey })
   : null;
 
 router.post("/chat", async (req, res) => {
@@ -26,7 +27,7 @@ router.post("/chat", async (req, res) => {
 
     if (!openai) {
       return res.status(503).json({
-        message: "The AI assistant is not configured. Please set OPENAI_API_KEY."
+        message: "The AI assistant is not configured. Please set API_KEY."
       });
     }
 
