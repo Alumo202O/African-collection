@@ -31,9 +31,14 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const normalizeUrl = (url) => url.replace(/\/+$/, '');
 const FRONTEND_URL = normalizeUrl(process.env.FRONTEND_URL || 'http://localhost:5173');
-const BACKEND_URL = normalizeUrl(process.env.BACKEND_URL || `http://localhost:${PORT}`);
+const RENDER_EXTERNAL_URL = process.env.RENDER_EXTERNAL_URL;
+const BACKEND_URL = normalizeUrl(
+  RENDER_EXTERNAL_URL || process.env.BACKEND_URL || `http://localhost:${PORT}`
+);
 const GOOGLE_CALLBACK_URL = normalizeUrl(
-  process.env.GOOGLE_CALLBACK_URL || `${BACKEND_URL}/auth/google/callback`
+  process.env.NODE_ENV === 'production' && RENDER_EXTERNAL_URL
+    ? `${BACKEND_URL}/auth/google/callback`
+    : process.env.GOOGLE_CALLBACK_URL || `${BACKEND_URL}/auth/google/callback`
 );
 const SECURE_COOKIES = process.env.NODE_ENV === 'production' || BACKEND_URL.startsWith('https://');
 
